@@ -75,7 +75,7 @@ services:
   lens:
     # Captions through an OpenAI-compatible endpoint; there is no GPU here.
     # The server binds loopback unless told otherwise, hence --host.
-    image: ghcr.io/smk762/argus-lens:0.18.0
+    image: ghcr.io/smk762/argus-lens:0.19.1
     restart: unless-stopped
     environment:
       - ARGUS_BACKEND=${ARGUS_BACKEND}
