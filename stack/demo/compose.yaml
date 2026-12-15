@@ -144,7 +144,7 @@ services:
   proof:
     # Evaluation replay. Read-only is NOT this image's default, so the flag is
     # load-bearing. Never the -score image: torch does not fit this host (#10).
-    image: ghcr.io/smk762/argus-proof:0.8.0
+    image: ghcr.io/smk762/argus-proof:0.9.0
     restart: unless-stopped
     environment:
       - ARGUS_PROOF_READ_ONLY=1
