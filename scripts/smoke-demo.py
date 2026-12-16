@@ -86,11 +86,13 @@ def build(work: Path) -> Path:
     return work / "compose.yaml"
 
 
-def call(method, path, body=None, direct=None, origin=f"http://{HOST}", token=True):
+def call(method, path, body=None, direct=None, origin=f"http://{HOST}", token=True, auth=None):
     base = f"http://127.0.0.1:1{DIRECT[direct]}" if direct else f"http://127.0.0.1:{EDGE}"
     headers = {"Host": HOST, "Content-Type": "application/json"}
     if direct in TOKENS and token:
         headers["Authorization"] = f"Bearer {TOKENS[direct]}"
+    if auth:  # what a visitor sends; at the edge Caddy must replace it
+        headers["Authorization"] = auth
     if origin:
         headers["Origin"] = origin
     return fetch(base + path, method, headers, None if method == "GET" else json.dumps(body or {}).encode())
@@ -199,8 +201,11 @@ def probe():
         refused("POST", "/api/curator/export", (400, 403), {"scan_id": scan, "dest": "out", "mode": "move"})
 
     print("service tokens")
-    # Edge writes carry Caddy's token: curator's scan below proves it.
-    for svc, path in (("lens", "/caption"), ("curator", "/scan/folder"), ("forge", "/config")):
+    # A write through the edge carries Caddy's token, even when the visitor sends
+    # an Authorization of their own: header_up replaces it. Anything but 401/503
+    # means the service's token check passed and the body was judged on its merits.
+    for svc, path, body in (("lens", "/caption", {}), ("curator", "/scan/folder", {"folder": "/srv/argus/samples"}),
+                            ("forge", "/config", {})):
         # A pin from before the token release reports nothing and checks nothing.
         required = health(svc)[1].get("api_token_required")
         if required is None:
@@ -209,6 +214,9 @@ def probe():
         expect(f"{svc} requires its token", required, True)
         code, text, _ = call("POST", path, direct=svc, token=False)
         expect(f"POST {path} without the token -> 401 (behind the edge, {svc})", code, 401, text)
+        code, text, _ = call("POST", f"/api/{svc}{path}", body, auth="Bearer visitor-guess")
+        expect(f"POST /api/{svc}{path} with a visitor's own token passes {svc}'s token check",
+               code not in (0, 401, 503), True, f"{code} {text}")
 
     print("cross-site writes")
     for svc, path, body in (("curator", "/api/curator/scan/folder", {"folder": "/srv/argus/samples"}),

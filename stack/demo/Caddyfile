@@ -82,8 +82,16 @@
   # the writes the demo offers (caption, scan, upload, a config dry-run) keep
   # working, and nothing else on the compose network can write to a service
   # without coming through these refusals. header_up REPLACES any
-  # Authorization a client sends. {env.*} is read at request time, so the
-  # token never appears in the adapted config. See docs/adr/0011.
+  # Authorization a client sends, so a visitor cannot probe the token through
+  # the proxy. {env.*} is read at request time, so the token never appears in
+  # the adapted config. See docs/adr/0011.
+  #
+  # This keeps the caption route open to visitors on purpose, so the token
+  # limits nothing a visitor can do. It only stops a caller that reaches
+  # lens:8100 without coming through here. What bounds a visitor is
+  # @offlimits (with the token sent, lens's /v1, /immich, /caption/folder and
+  # /caption/url would otherwise pass its own check), LENS_READ_ONLY,
+  # LENS_URL_FETCH=off and the waf.tf rate limit.
   handle_path /api/lens/* {
     reverse_proxy lens:8100 {
       header_up Authorization "Bearer {env.ARGUS_LENS_API_TOKEN}"
