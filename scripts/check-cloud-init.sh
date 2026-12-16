@@ -464,7 +464,7 @@ for name in ("offlimits", "delete"):
 m = re.search(r"^\s*@offlimits path ([^\n]+)", caddyfile, re.M)
 need = {"/api/lens/v1/*", "/api/lens/immich/*", "/api/curator/scans/purge",
         "/api/curator/scan/*/delete", "/api/atlas/purge", "/api/atlas/purge/*",
-        "/api/atlas/controls", "/api/atlas/tiles"}
+        "/api/atlas/controls", "/api/atlas/controls/*", "/api/atlas/tiles", "/api/atlas/tiles/*"}
 gone = need - set(m.group(1).split() if m else [])
 if gone:
     sys.exit(f"error: @offlimits no longer refuses {sorted(gone)}")
