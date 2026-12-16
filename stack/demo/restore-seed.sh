@@ -64,11 +64,16 @@ esac
 
 # An older, core-only tape has no demo/ subtree: come up empty (the pre-#9
 # behaviour) rather than failing, since that tape is still valid for core.
-# List once into a variable and test it with no pipe: `... | grep -q` lets grep
-# exit on its first match, the writer then dies of SIGPIPE, and pipefail
+# List once into a variable and match it in the shell: `... | grep -q` lets
+# grep exit on its first match, the writer then dies of SIGPIPE, and pipefail
 # reports a present subtree as absent once the listing outgrows a pipe buffer.
+# (A here-string is no better: a large one needs a writable temp file.)
 members="$(tar --zstd -tf tape.tar.zst)" || { echo "cannot read the tape archive" >&2; exit 1; }
-if ! grep -q '^demo/' <<<"$members"; then
+case $'\n'"$members" in
+  *$'\n'demo/*) has_demo=1 ;;
+  *) has_demo=0 ;;
+esac
+if [ "$has_demo" = 0 ]; then
   echo "this tape carries no demo/ subtree -- tiers start empty (rebuild with a" >&2
   echo "#9-aware 'make tape' to seed them; quarry 503s until then, its :ro mount" >&2
   echo "forbids creating a store). A later tape that does carry demo/ needs" >&2
