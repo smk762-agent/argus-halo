@@ -75,7 +75,7 @@ services:
   lens:
     # Captions through an OpenAI-compatible endpoint; there is no GPU here.
     # The server binds loopback unless told otherwise, hence --host.
-    image: ghcr.io/smk762/argus-lens:0.18.0
+    image: ghcr.io/smk762/argus-lens:0.19.1
     restart: unless-stopped
     environment:
       - ARGUS_BACKEND=${ARGUS_BACKEND}
@@ -91,8 +91,8 @@ services:
       - LENS_READ_ONLY=1
       - LENS_URL_FETCH=off
       - LENS_TRUSTED_HOSTS=${DOMAIN}
-      # Every POST needs it once the pin passes the token release; Caddy
-      # sends it (docs/adr/0011).
+      # Every POST needs it (lens 0.19.0+; 401 without it, 503 if unset);
+      # Caddy sends it (docs/adr/0011).
       - ARGUS_LENS_API_TOKEN=${ARGUS_LENS_API_TOKEN}
     command: ["argus-lens", "serve", "--host", "0.0.0.0", "--port", "8100"]
 
