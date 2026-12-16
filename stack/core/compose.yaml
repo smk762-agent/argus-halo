@@ -8,8 +8,11 @@
 # service lists only the keys it needs: Grafana, the one admin-reachable UI,
 # must not hold the store credentials (#15).
 #
-# Every published port binds to ${PRIVATE_IP} -- the private interface.
-# Nothing here is reachable from the internet even if the firewall is wrong.
+# Every published port binds to ${PRIVATE_IP} -- the private interface -- so
+# no store is reachable from the internet even if the firewall is wrong. The
+# one exception is Grafana, which admin_ip reaches on the public address: only
+# the Hetzner firewall (tests/security.tftest.hcl) limits it, and it holds no
+# store credentials (#15). check-cloud-init.sh refuses any other exception.
 
 # Pin the project name declaratively too (apply.sh also passes -p argus): an
 # ad-hoc invocation from /opt/argus/stack would otherwise derive the project
@@ -102,7 +105,8 @@ services:
   grafana:
     image: grafana/grafana:13.4.0
     restart: unless-stopped
-    # Host port is a compose-level value; the in-container port comes from
+    # Public on purpose (see the header): admin_ip reaches it through the
+    # firewall. Host port is a compose-level value; the in-container port comes from
     # GF_SERVER_HTTP_PORT in .env (deploy.env carries the same number as
     # GRAFANA_PORT for this line).
     ports: ["${GRAFANA_PORT}:${GRAFANA_PORT}"]

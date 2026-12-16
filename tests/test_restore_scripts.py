@@ -141,5 +141,30 @@ def test_a_forced_re_seed_from_an_unusable_tape_keeps_the_old_seed(host, bad):
         host.tape.write_text(bad)
     else:
         host.pack({"MANIFEST": "core only"})
-    host.run("demo/restore-seed.sh", SEED_FORCE="1")
+    result = host.run("demo/restore-seed.sh", SEED_FORCE="1")
+    if not bad:  # a core-only tape is no error (with the fake zstd, a broken one lists as empty too)
+        assert result.returncode == 0, result.stderr
     assert host.files("quarry") == ["quarry.db"]
+    assert (host.srv / "quarry/quarry.db").read_text() == "new"
+
+
+def test_a_demo_subtree_is_found_in_a_listing_larger_than_a_pipe_buffer(host):
+    # demo/ first, then ~200 KiB of names: a `printf | grep -q` check dies of SIGPIPE here under pipefail.
+    host.pack({"demo/samples/a.jpg": "new", **{f"blobs/{i:05d}-{'x' * 32}": "" for i in range(5000)}})
+    src = sorted(host.src.iterdir())[-1]
+    subprocess.run(["tar", "-cf", str(host.tape), "-C", str(src), "demo", "blobs"], check=True)
+    result = host.run("demo/restore-seed.sh")
+    assert result.returncode == 0, result.stderr
+    assert "no demo/ subtree" not in result.stderr
+    assert host.files("samples") == ["a.jpg"]
+
+
+def test_the_lineage_load_keeps_the_password_off_the_command_line_and_is_all_or_nothing(host):
+    (host.opt / ".env").write_text("PRIVATE_IP=127.0.0.1\nPOSTGRES_PASSWORD=s3cret-pw\nS3_BUCKET=b\n")
+    host.fake("psql", '#!/usr/bin/env bash\necho "psql $* PGPASSWORD=${PGPASSWORD:-}" >> "$FAKE_LOG"\n')
+    result, seeded, _ = restore_tape(host, '{"version":"1.18.0"}')
+    assert result.returncode == 0, result.stderr
+    call = next(line for line in host.log.read_text().splitlines() if line.startswith("psql "))
+    args, env = call.split(" PGPASSWORD=")
+    assert "s3cret-pw" not in args and env == "s3cret-pw"
+    assert "--single-transaction" in args.split()

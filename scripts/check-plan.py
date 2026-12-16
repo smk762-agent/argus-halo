@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a plan would replace or destroy a host, or touch the tape bucket.
+"""Fail when a plan would replace or destroy a host or a volume, or touch the tape bucket.
 
     terraform plan -no-color | tee plan.txt && python3 scripts/check-plan.py plan.txt
 
@@ -11,7 +11,7 @@ import re
 import sys
 
 ACTION = re.compile(
-    r"^\s*# (?P<addr>\S*(?:hcloud_server|cloudflare_r2_bucket)\.\S+) "
+    r"^\s*# (?P<addr>\S*(?:hcloud_server|hcloud_volume|cloudflare_r2_bucket)\.\S+) "
     r".*?(?P<what>must be replaced|will be replaced|will be destroyed)", re.M)
 DONE = re.compile(r"^(Plan: \d+ to add|No changes\.)|^Changes to Outputs:", re.M)
 
@@ -23,6 +23,8 @@ def problems(text):
 def main(argv):
     allow = "--allow-replace" in argv
     paths = [a for a in argv if not a.startswith("--")]
+    if len(paths) != 1:
+        sys.exit("usage: check-plan.py [--allow-replace] PLAN.txt")
     text = re.sub(r"\x1b\[[0-9;]*m", "", open(paths[0]).read())
     if not DONE.search(text):
         sys.exit("error: no plan summary found; refusing to call an incomplete plan safe")
@@ -30,7 +32,7 @@ def main(argv):
     for p in found:
         print(f"{'allowed' if allow else 'error'}: {p}")
     if found and not allow:
-        sys.exit("a host or the tape bucket would be lost; if that is intended, label the PR `replace-hosts`")
+        sys.exit("a host, a volume or the tape bucket would be lost; if that is intended, label the PR `replace-hosts`")
     print("plan is safe" if not found else "plan replaces hosts, as labelled")
 
 

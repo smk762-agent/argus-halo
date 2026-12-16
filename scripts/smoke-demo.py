@@ -184,7 +184,8 @@ def probe():
                  "/api/forge/run", "/api/forge/run/",
                  "/api/proof/run/stream", "/api/proof/score", "/api/proof/score/",
                  "/api/atlas/osm", "/api/atlas/osm/", "/api/atlas/bake/stream",
-                 "/api/atlas/controls", "/api/atlas/controls/", "/api/atlas/tiles", "/api/atlas/tiles/"):
+                 "/api/atlas/controls", "/api/atlas/controls/", "/api/atlas/controls/x",
+                 "/api/atlas/tiles", "/api/atlas/tiles/", "/api/atlas/tiles/x", "/api/atlas/osm/x"):
         refused("POST", path, 403, contains="not available on the public demo")
     refused("POST", "/api/lens/admin/unload", 404, contains="admin endpoints are not exposed")
 

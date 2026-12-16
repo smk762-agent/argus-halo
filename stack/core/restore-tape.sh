@@ -114,9 +114,12 @@ fi
 # --- lineage (Postgres) ---
 wait_for postgres pg_isready -h "$PRIVATE_IP" -U argus -q
 # ON_ERROR_STOP: a failed/partial load must abort (set -e) BEFORE the marker
-# is written, so a broken restore is retried, not recorded as success.
-psql "postgresql://argus:$POSTGRES_PASSWORD@$PRIVATE_IP:5432/argus" \
-  -v ON_ERROR_STOP=1 -f /opt/argus/tape/lineage.sql
+# is written, so a broken restore is retried, not recorded as success. One
+# transaction, so a failed load leaves nothing behind; the dump's own
+# --clean --if-exists makes a retry after a later step's failure safe too.
+# The password goes in the environment: psql's argv is readable in /proc.
+PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$PRIVATE_IP" -p 5432 -U argus -d argus \
+  -v ON_ERROR_STOP=1 --single-transaction -f /opt/argus/tape/lineage.sql
 
 # --- vectors (Qdrant) ---
 # Each snapshot's filename is its collection name; upload recreates the

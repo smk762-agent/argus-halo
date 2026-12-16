@@ -33,10 +33,12 @@ def test_the_plan_never_runs_for_forks_or_dependabot():
     assert "github.event.pull_request.user.login != 'dependabot[bot]'" in condition
 
 
-def test_no_other_job_reads_the_plan_token():
-    for name, job in load("terraform.yml")["jobs"].items():
-        if name != "plan":
-            assert "TF_API_TOKEN" not in str(job), name
+def test_nothing_outside_the_plan_job_reads_the_plan_token():
+    doc = load("terraform.yml")
+    assert "plan" in doc["jobs"]
+    # Workflow-level env (or anything else outside jobs) reaches every job without appearing in any of them.
+    rest = {**doc, "jobs": {name: job for name, job in doc["jobs"].items() if name != "plan"}}
+    assert "TF_API_TOKEN" not in str(rest)
 
 
 def test_a_pages_run_never_cancels_a_deploy_in_flight():
@@ -53,3 +55,7 @@ def test_pages_checks_out_the_commit_it_was_triggered_for():
     triggers = doc.get("on", doc.get(True))  # PyYAML reads a bare `on:` key as True
     assert "workflow_run" not in triggers
     assert "workflow_run" not in (WORKFLOWS / "pages.yml").read_text().split("jobs:", 1)[1]
+    # With no `ref`, checkout takes github.sha: the pushed commit or tag this run deploys.
+    checkouts = [s for job in doc["jobs"].values() for s in job["steps"]
+                 if str(s.get("uses", "")).startswith("actions/checkout@")]
+    assert checkouts and all("ref" not in (s.get("with") or {}) for s in checkouts)
