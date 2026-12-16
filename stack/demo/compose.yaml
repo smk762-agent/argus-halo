@@ -99,7 +99,7 @@ services:
   curator:
     # CPU image. The scan root arms path containment; the empty export root
     # makes /export refuse; move and delete stay at their off defaults.
-    image: ghcr.io/smk762/argus-curator:0.25.0
+    image: ghcr.io/smk762/argus-curator:0.27.0
     restart: unless-stopped
     environment:
       - ARGUS_CURATOR_SCAN_ROOT=${ARGUS_CURATOR_SCAN_ROOT}
