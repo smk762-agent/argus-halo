@@ -168,6 +168,12 @@ def test_expect_compares_a_tuple_as_one_value(smoke):
     assert smoke.failures == ["element"]
 
 
+def test_expect_one_of_accepts_either_alternative(smoke):
+    smoke.expect("ok", 403, smoke.OneOf((400, 403)))
+    smoke.expect("no", 500, smoke.OneOf((400, 403)))
+    assert smoke.failures == ["no"]
+
+
 @pytest.fixture
 def server():
     seen = []

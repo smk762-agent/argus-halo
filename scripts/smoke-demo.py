@@ -122,11 +122,15 @@ def fetch(url, method, headers, data):
         conn.close()
 
 
+class OneOf(tuple):
+    """Allowed alternatives. A plain tuple is one expected value."""
+
+
 def expect(label, got, want, detail=""):
     # A tuple is one expected value. Membership would reject a correct
     # (1, 2) because a tuple is not an element of itself, and accept 1
-    # when the expected value was the pair.
-    ok = got == want
+    # when the expected value was the pair. OneOf is the set of alternatives.
+    ok = got in want if isinstance(want, OneOf) else got == want
     print(f"  {'ok  ' if ok else 'FAIL'} {label}" + ("" if ok else f": got {got!r}, want {want!r} {detail[:200]}"))
     if not ok:
         failures.append(label)
@@ -204,7 +208,7 @@ def probe():
         scan = json.loads(text)["scan_id"]
         for dest in ("/tmp/out", "out", "../../tmp/out"):  # noqa: S108 -- a dest curator must refuse, never written
             refused("POST", "/api/curator/export", 400, {"scan_id": scan, "dest": dest})
-        refused("POST", "/api/curator/export", (400, 403), {"scan_id": scan, "dest": "out", "mode": "move"})
+        refused("POST", "/api/curator/export", OneOf((400, 403)), {"scan_id": scan, "dest": "out", "mode": "move"})
 
     print("service tokens")
     # A write through the edge carries Caddy's token, even when the visitor sends
