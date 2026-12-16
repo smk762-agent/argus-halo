@@ -62,7 +62,11 @@
   # switch; this is the second lock, and for lens's /v1 (a caption route that
   # would sidestep the waf.tf path list), curator's purge and atlas's CPU
   # routes it is the main one. Must stay ahead of the handle_path routes.
-  @offlimits path /api/lens/v1 /api/lens/v1/* /api/lens/immich /api/lens/immich/* /api/lens/caption/folder /api/lens/caption/url /api/curator/scans/purge /api/curator/scan/*/delete /api/quarry/archives/*/fetch /api/forge/run /api/forge/run/* /api/proof/run/* /api/proof/score /api/atlas/osm /api/atlas/bake /api/atlas/bake/* /api/atlas/controls /api/atlas/tiles /api/atlas/purge /api/atlas/purge/*
+  # An exact path does not match the same path with a trailing slash.
+  # /api/lens/caption/folder/ would otherwise fall through to the
+  # handle_path that injects the service token. Each exact entry has its
+  # slash twin beside it.
+  @offlimits path /api/lens/v1 /api/lens/v1/ /api/lens/v1/* /api/lens/immich /api/lens/immich/ /api/lens/immich/* /api/lens/caption/folder /api/lens/caption/folder/ /api/lens/caption/url /api/lens/caption/url/ /api/curator/scans/purge /api/curator/scans/purge/ /api/curator/scan/*/delete /api/curator/scan/*/delete/ /api/quarry/archives/*/fetch /api/quarry/archives/*/fetch/ /api/forge/run /api/forge/run/ /api/forge/run/* /api/proof/run/* /api/proof/score /api/proof/score/ /api/atlas/osm /api/atlas/osm/ /api/atlas/bake /api/atlas/bake/ /api/atlas/bake/* /api/atlas/controls /api/atlas/controls/ /api/atlas/tiles /api/atlas/tiles/ /api/atlas/purge /api/atlas/purge/ /api/atlas/purge/*
   handle @offlimits {
     respond "not available on the public demo" 403
   }

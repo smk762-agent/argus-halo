@@ -68,6 +68,9 @@ services:
   # Bumping any of these is now `edit + merge + argus-update`, and the named
   # volumes survive it -- the pin protects the volume AND the patch no longer
   # destroys it (#18).
+  # Host networking, so the listen address is the bind. PRIVATE_IP is the
+  # address Prometheus scrapes; :9100 would also listen on any other
+  # interface this host has.
   node-exporter:
     image: prom/node-exporter:v1.13.1
     restart: unless-stopped
@@ -75,7 +78,7 @@ services:
     pid: host
     command:
       - "--path.rootfs=/host"
-      - "--web.listen-address=:9100"
+      - "--web.listen-address=${PRIVATE_IP}:9100"
     volumes: ["/:/host:ro,rslave"]
 
   postgres-exporter:

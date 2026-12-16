@@ -70,8 +70,12 @@ members="$(tar --zstd -tf tape.tar.zst)" || { echo "cannot read the tape archive
 if ! printf '%s\n' "$members" | grep -q '^demo/'; then
   echo "this tape carries no demo/ subtree -- tiers start empty (rebuild with a" >&2
   echo "#9-aware 'make tape' to seed them; quarry 503s until then, its :ro mount" >&2
-  echo "forbids creating a store)." >&2
+  echo "forbids creating a store). A later tape that does carry demo/ needs" >&2
+  echo "SEED_FORCE=1." >&2
   rm -f tape.tar.zst
+  # Without the marker, every argus-update downloads the archive again to
+  # learn the same fact.
+  touch "$MARKER"
   exit 0
 fi
 rm -rf /srv/argus/tape && mkdir -p /srv/argus/tape
