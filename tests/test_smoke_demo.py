@@ -133,19 +133,39 @@ def test_a_failed_teardown_does_not_mask_the_result(smoke, capsys):
 
 
 def test_smoke_env_is_private(smoke, tmp_path):
-    pytest.importorskip("yaml")
+    yaml = pytest.importorskip("yaml")
+    if not hasattr(yaml, "safe_load"):
+        pytest.skip("PyYAML is required")
     smoke.real_build(tmp_path)
     assert (tmp_path / "smoke.env").stat().st_mode & 0o077 == 0
 
 
-@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://127.0.0.1/x", "data:,x", "https://127.0.0.1/",
-                                 "http:///etc/passwd"])
-def test_fetch_refuses_a_non_http_url(smoke, monkeypatch, url):
+def _record_connections(smoke, monkeypatch):
     opened = []
-    monkeypatch.setattr(smoke.http.client, "HTTPConnection", lambda *a, **kw: opened.append(a))
+    monkeypatch.setattr(smoke.http.client, "HTTPConnection", lambda *a, **kw: opened.append(("http", a)))
+    monkeypatch.setattr(smoke.http.client, "HTTPSConnection", lambda *a, **kw: opened.append(("https", a)))
+    return opened
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://127.0.0.1/x", "data:,x", "http:///etc/passwd"])
+def test_fetch_refuses_a_non_http_url(smoke, monkeypatch, url):
+    opened = _record_connections(smoke, monkeypatch)
     with pytest.raises(ValueError):
         smoke.fetch(url, "GET", {}, None)
     assert not opened
+
+
+def test_fetch_refuses_https_without_opening_a_connection(smoke, monkeypatch):
+    opened = _record_connections(smoke, monkeypatch)
+    with pytest.raises(ValueError, match="https://127.0.0.1/"):
+        smoke.fetch("https://127.0.0.1/", "GET", {}, None)
+    assert opened == []
+
+
+def test_expect_compares_a_tuple_as_one_value(smoke):
+    smoke.expect("pair", (1, 2), (1, 2))
+    smoke.expect("element", 1, (1, 2))
+    assert smoke.failures == ["element"]
 
 
 @pytest.fixture

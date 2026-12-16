@@ -7,7 +7,11 @@ Dependabot. .github/workflows/pages.yml: a run that deploys nothing must not can
 import re
 from pathlib import Path
 
-import yaml
+import pytest
+
+yaml = pytest.importorskip("yaml")
+if not hasattr(yaml, "safe_load"):
+    pytest.skip("PyYAML is required", allow_module_level=True)
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github/workflows"
 

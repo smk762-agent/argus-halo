@@ -136,8 +136,9 @@ services:
       - ARGUS_FORGE_API_TOKEN=${ARGUS_FORGE_API_TOKEN}
     # The image's own command plus an explicit --host: the suite now binds
     # loopback unless told otherwise (cortex DEFAULT_BIND), and Caddy reaches
-    # forge across the compose network.
-    command: ["argus-forge", "serve", "--host", "0.0.0.0", "--port", "8103", "--cors"]
+    # forge across the compose network. No --cors: the studio frontend calls
+    # forge same-origin through /api/forge, and the read API needs no token.
+    command: ["argus-forge", "serve", "--host", "0.0.0.0", "--port", "8103"]
     volumes:
       - /srv/argus/exports:${ARGUS_FORGE_EXPORT_ROOT}:ro
 
@@ -148,9 +149,12 @@ services:
     restart: unless-stopped
     environment:
       - ARGUS_PROOF_READ_ONLY=1
-      - ARGUS_PROOF_REPORTS_DIR=${ARGUS_PROOF_REPORTS_DIR}
-      - ARGUS_PROOF_EXPORTS_DIR=${ARGUS_PROOF_EXPORTS_DIR}
-      - ARGUS_PROOF_RUNS_DIR=${ARGUS_PROOF_RUNS_DIR}
+      # Same variable as the mount below. Separate ARGUS_PROOF_*_DIR values
+      # could point at directories nothing mounts, and the container would
+      # still start.
+      - ARGUS_PROOF_REPORTS_DIR=${PROOF_HOME}/reports
+      - ARGUS_PROOF_EXPORTS_DIR=${PROOF_HOME}/exports
+      - ARGUS_PROOF_RUNS_DIR=${PROOF_HOME}/runs
     volumes:
       - /srv/argus/proof:${PROOF_HOME}:ro
 
@@ -169,9 +173,13 @@ services:
       - /srv/argus/atlas:/data/out/atlas:ro
       - /srv/argus/dem:/data/dem:ro
 
-  # Host metrics for the demo tier. Listens on :9100 across interfaces but
-  # the public interface is default-deny inbound (no firewall rule opens
-  # 9100), so only core's Prometheus reaches it over the private network.
+  # Host metrics for the demo tier. network_mode: host ignores Docker's
+  # port publishing, so the listen address is the only thing that keeps
+  # :9100 off the public interface. It is local.demo_private_ip (main.tf),
+  # which is also the address core's Prometheus scrapes. This tier's
+  # rendered env has no PRIVATE_IP: that file is user_data, and adding a
+  # key there replaces the host. pid: host stays, because the scrape wants
+  # process metrics; the private bind is what limits who can read them.
   node-exporter:
     # Pinned like the stores: a container recreate should not silently
     # change the thing reporting on the host.
@@ -181,7 +189,7 @@ services:
     pid: host
     command:
       - "--path.rootfs=/host"
-      - "--web.listen-address=:9100"
+      - "--web.listen-address=10.0.1.20:9100"
     volumes: ["/:/host:ro,rslave"]
 
 volumes:
