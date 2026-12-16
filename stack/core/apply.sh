@@ -37,4 +37,9 @@ docker compose -p argus -f compose.yaml up -d --remove-orphans
 docker compose -p argus -f compose.yaml kill -s SIGHUP prometheus \
   || echo "warning: could not SIGHUP prometheus -- it keeps the previous scrape config until restarted" >&2
 
+# Not tolerated, unlike the demo's restore-seed.sh: that one runs before
+# `compose up` and would block it, this one runs after. Its failure (a stale
+# tape URL, a Qdrant minor mismatch) leaves core with empty stores, so it fails
+# argus-update loudly and retries on the next run; once restored, the marker
+# makes it a no-op.
 ./restore-tape.sh

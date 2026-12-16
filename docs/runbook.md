@@ -325,8 +325,11 @@ every read through its read-only mount.
 > fails inside cloud-init where nobody is watching. **Before any planned core
 > replace** — a `random_password` rotation, a cloud-init edit, a `server_type`
 > change — re-run `make tape` and refresh the variable. For a demo you rebuild
-> often, publish the tape at a stable address instead: it's a build artifact, not
-> a secret, and nothing about it needs to be presigned.
+> often you can publish the tape at a stable address instead, but only while it
+> holds nothing but public demo data (the PD/CC0 corpus and the lineage, vectors
+> and reports made from it): anyone who finds that address can read the whole
+> tape, with no expiry and no way to revoke it. A tape built from anything
+> private stays presigned.
 
 **Qdrant minors are checked on both sides.** A snapshot only restores into a
 matching minor, so `make tape` refuses to build against a local Qdrant whose minor
@@ -366,8 +369,14 @@ disposable VMs. Two options:
 terraform destroy -exclude=cloudflare_r2_bucket.tape
 
 # Really delete the bucket -- empty it first (R2, like S3, refuses to delete a
-# bucket that still holds objects), then remove the lifecycle block in dns.tf:
-mc rm "r2/$(terraform output -raw tape_bucket)/tape.tar.zst"
+# bucket that still holds objects), then remove the lifecycle block in dns.tf.
+# Same R2_* block and MinIO client image as `make tape`, so nothing to install:
+docker run --rm -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY \
+  -e BUCKET="$(terraform output -raw tape_bucket)" -e MC_CONFIG_DIR=/tmp/.mc \
+  --entrypoint sh pgsty/mc:RELEASE.2026-11-12T00-00-00Z -ec '
+    mc alias set r2 "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" >/dev/null
+    mc rm --recursive --force "r2/$BUCKET"
+  '
 terraform destroy
 ```
 
