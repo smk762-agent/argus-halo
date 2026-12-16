@@ -26,7 +26,7 @@ MARKER=/srv/argus/.seed-restored
 #   TAPE_DUMP_URL='<fresh url>' /opt/argus/stack/restore-seed.sh
 TAPE_URL="${CLI_TAPE_URL:-${TAPE_DUMP_URL:-}}"
 
-# SEED_FORCE=1 re-seeds in place over an existing seed.
+# SEED_FORCE=1 replaces an existing seed: whatever the new tape lacks is removed.
 [ -f "$MARKER" ] && [ "${SEED_FORCE:-}" != 1 ] && { echo "demo seed already restored"; exit 0; }
 # "Empty" is degraded, not broken -- except quarry: its pool is mounted
 # :ro, so unlike the pre-0.2.3 rw mount it cannot create a store on first
@@ -81,6 +81,13 @@ tar --zstd -xf tape.tar.zst -C /srv/argus/tape demo
 # the layout the services expect) so the existing mount point is preserved.
 seed() {  # seed <subtree> <dest>
   local sub="/srv/argus/tape/demo/$1" dest="$2"
+  # A forced re-seed must not keep the old seed's files: a stale -wal beside a
+  # new quarry DB 503s, and dropped jobs or reports would still be listed. Empty
+  # the mount source rather than remove it; running containers bind its inode.
+  # Only when forced, so data from anywhere but a seed is never deleted.
+  if [ "${SEED_FORCE:-}" = 1 ] && [ -d "$dest" ]; then
+    find "$dest" -mindepth 1 -delete
+  fi
   [ -d "$sub" ] || { echo "  (no $1 in tape; $dest left empty)"; return 0; }
   mkdir -p "$dest"
   cp -a "$sub/." "$dest/"
@@ -100,6 +107,8 @@ seed exports /srv/argus/exports
 seed proof   /srv/argus/proof
 seed atlas   /srv/argus/atlas
 seed dem     /srv/argus/dem
+# apply.sh made these before the seed ran, and a forced re-seed empties proof/.
+mkdir -p /srv/argus/proof/reports /srv/argus/proof/exports /srv/argus/proof/runs
 
 rm -rf /srv/argus/tape tape.tar.zst
 touch "$MARKER"

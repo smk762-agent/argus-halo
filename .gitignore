@@ -13,3 +13,4 @@ override.tf.json
 terraform.rc
 
 __pycache__/
+.venv/

@@ -87,13 +87,21 @@ tar --zstd -xf tape.tar.zst -C /opt/argus/tape
 # restores into a matching minor. Check it HERE, where both numbers are actually
 # known: this catches a pin moved on one side only, and it fails BEFORE psql
 # touches Postgres, so a rejected tape leaves the stores untouched instead of
-# half-seeded. An older tape with no qdrant_version line skips the check.
+# half-seeded. A live version we cannot read fails too: an unchecked restore is
+# the half-seed this exists to prevent. Only an older tape, whose MANIFEST has no
+# qdrant_version line, goes unchecked, and it says so.
 wait_for qdrant curl -fsS "http://$PRIVATE_IP:6333/readyz"
 tape_qdrant="$(sed -n 's/^qdrant_version=//p' /opt/argus/tape/MANIFEST 2>/dev/null || true)"
 live_qdrant="$(curl -fsS "http://$PRIVATE_IP:6333/" \
-  | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')" || true
-if [ -n "$tape_qdrant" ] && [ -n "$live_qdrant" ] \
-   && [ "$(printf '%s' "$tape_qdrant" | cut -d. -f1,2)" \
+  | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][^"]*\)".*/\1/p')" || live_qdrant=""
+if [ -z "$tape_qdrant" ]; then
+  echo "warning: the tape's MANIFEST records no qdrant_version; restoring unchecked" >&2
+elif [ -z "$live_qdrant" ]; then
+  echo "could not read this host's Qdrant version from http://$PRIVATE_IP:6333/, so" >&2
+  echo "cannot tell whether a tape built against Qdrant $tape_qdrant will restore here." >&2
+  echo "Nothing has been restored; check Qdrant and re-run." >&2
+  exit 1
+elif [ "$(printf '%s' "$tape_qdrant" | cut -d. -f1,2)" \
      != "$(printf '%s' "$live_qdrant" | cut -d. -f1,2)" ]; then
   echo "tape was built against Qdrant $tape_qdrant but this host runs $live_qdrant." >&2
   echo "Snapshots do not cross minor versions -- refusing to restore rather" >&2

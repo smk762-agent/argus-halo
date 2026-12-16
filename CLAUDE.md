@@ -38,8 +38,8 @@ Each rule names what fails when it is broken. **UNENFORCED** means only this fil
 | Give a service token to anything but its service and Caddy, or send it on another service's route (ADR 0011) | `check`; `smoke` inspects the containers |
 | Mount demo data writable | `check` |
 | Interpolate a `${VAR}` the rendered env does not define | `check` |
-| Restore a tape or seed over live data | `check` (marker guard); `SEED_FORCE=1` is the operator override |
-| Put changeable things in `user_data` (ForceNew: an edit replaces the host and loses its volumes, #18) | Partial: `check` limits `write_files`. A value edit fails `scripts/check-plan.py` in the CI plan unless labelled `replace-hosts`; the plan is skipped without `TF_API_TOKEN` (forks, Dependabot) |
+| Restore a tape or seed over live data, or a tape whose Qdrant minor cannot be checked against the live one | `check` (marker guard); `tests/test_restore_scripts.py`; `SEED_FORCE=1` is the operator override |
+| Put changeable things in `user_data` (ForceNew: an edit replaces the host and loses its volumes, #18) | Partial: `check` limits `write_files`. A value edit fails `scripts/check-plan.py` in the CI plan unless labelled `replace-hosts`; the plan is skipped without `TF_API_TOKEN`, and for forks and Dependabot |
 | Replace core with an expired `tape_dump_url` (presigned, 7 days at most) | `check "tape_url_fresh"` in `tape.tf` warns at plan time; `tftest` |
 | Destroy the R2 tape bucket in passing | `prevent_destroy` in `dns.tf` |
 | Leave a smoke run's stack, its `halo-smoke` volumes or its `smoke.env` behind (a failed `up` included), or crash on a service with no container instead of failing the check | `tests/test_smoke_demo.py` (pytest, CI `smoke script unit tests`) |
@@ -47,6 +47,16 @@ Each rule names what fails when it is broken. **UNENFORCED** means only this fil
 | Print a generated secret, `admin_ip`, the SSH key or Cloudflare ids (CI plan logs are public) | All are `sensitive`; Terraform refuses to print them |
 | A private address or server path in `README.md` or `docs/` | `check` |
 | Use `halo.dragonhound.dev` as the stack's `domain` (it is the static page) | `tftest` |
+
+## Setup
+
+Needs Python 3, Terraform >= 1.9 and Docker (`make smoke`, and the Caddyfile check without a local `caddy`).
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install pytest -r scripts/requirements.txt
+terraform init -backend=false
+```
 
 ## Commands
 
@@ -73,4 +83,4 @@ terraform plan         # remote, in HCP (needs `terraform login`)
 
 ## CI / release
 
-`.github/workflows/terraform.yml`: fmt, validate, `terraform test`, tflint, `check-cloud-init.sh` and the demo smoke test on every PR and on pushes to `dev`/`main`; remote `plan` on PRs (skipped where `TF_API_TOKEN` is absent: forks, Dependabot). `pages.yml` deploys `web/` on pushes to `dev`. `.github/workflows/suite.yml`: the argus-ci suite-map check (the block above plus this repo's row in SUITE.md). No version tags — a release is `main` fast-forwarded to a `dev` commit that passed CI, and `main` is what the hosts run.
+`.github/workflows/terraform.yml`: fmt, validate, `terraform test`, tflint, `check-cloud-init.sh` and the demo smoke test on every PR and on pushes to `dev`/`main`; remote `plan` on PRs (behind the `terraform-plan` environment, runbook §1; skipped without `TF_API_TOKEN`, and for forks and Dependabot). `pages.yml` deploys `web/` on pushes to `dev`. `.github/workflows/suite.yml`: the argus-ci suite-map check (the block above plus this repo's row in SUITE.md). No version tags — a release is `main` fast-forwarded to a `dev` commit that passed CI, and `main` is what the hosts run.

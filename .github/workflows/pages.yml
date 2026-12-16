@@ -24,10 +24,11 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # On the job, so a skipped run never cancels a deploy.
+    # One deploy per ref at a time. A newer run waits instead of cancelling: the job takes the group before its check
+    # step can find it has nothing to deploy, so cancelling would let a run that deploys nothing kill one that does.
     concurrency:
       group: pages-${{ github.ref }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     steps:
       - id: plan
         uses: smk762/argus-ci/.github/actions/pages-deploy@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
@@ -40,7 +41,6 @@ jobs:
       - if: steps.plan.outputs.go == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       - if: steps.plan.outputs.go == 'true'

@@ -56,6 +56,20 @@ and the `lens_caption_*` endpoint/model) has a working default; override only if
 you need to. `lens_caption_api_key` has no default — without it lens returns
 `401` on every caption (see docs/environment.md).
 
+**The CI plan's token.** The `plan` job runs a PR's own Terraform and workflow
+code with `TF_API_TOKEN`, and the remote run it starts can read every workspace
+variable, the sensitive ones included. So a person looks at the PR first:
+
+1. In GitHub, **Settings → Environments**, open `terraform-plan` (create it if
+   no PR has yet) and add a **required reviewer**.
+2. Only then add `TF_API_TOKEN` as a secret **of that environment**. As a
+   repository secret it would reach any branch that edits the workflow.
+3. Use a team token with only *Plan* on this workspace if the HCP plan offers
+   team permissions; otherwise a user token. Either way the reviewer is the real
+   control: a plan-only token does not protect the workspace variables.
+
+Until the token exists the job skips its plan and passes.
+
 ---
 
 ## 2. Pre-deploy checklist
@@ -290,11 +304,14 @@ makes the trees world-readable (`a+rX` — quarry 0.2.3+ reads its `:ro` pool
 as a non-root user, uid 10001 on that release). `atlas` and `dem` are
 optional; without them `/atlas` lists no jobs. It runs before `compose up` on first
 boot and no-ops once the seed is restored; to refresh the demo
-tiers in place, re-run it with `SEED_FORCE=1` and a fresh URL:
+tiers in place, re-run it with `SEED_FORCE=1` and a fresh URL. That replaces the
+old seed, so a tier the new tape lacks ends up empty; then restart the services,
+which may still hold deleted files open:
 
 ```bash
 ssh root@$(terraform output -raw demo_ipv4) \
-  "SEED_FORCE=1 TAPE_DUMP_URL='<the presigned url>' /opt/argus/stack/restore-seed.sh"
+  "SEED_FORCE=1 TAPE_DUMP_URL='<the presigned url>' /opt/argus/stack/restore-seed.sh && \
+   docker compose -p argus restart"
 ```
 
 Re-seed through the script rather than untarring by hand: a hand-copied pool
@@ -318,7 +335,7 @@ differs from the image core restores on — it reads that minor straight from
 The builder also records `qdrant_version` in `MANIFEST`, and `restore-tape.sh`
 re-checks it against the Qdrant it actually booted, *before* touching Postgres —
 so a pin moved on only one side is caught at restore time with the stores still
-untouched, rather than half-seeded. `TAPE_QDRANT_MINOR` overrides the build-side
+untouched, rather than half-seeded. If it cannot read the live version it refuses too. `TAPE_QDRANT_MINOR` overrides the build-side
 check only; the restore-side one always runs.
 
 ---
