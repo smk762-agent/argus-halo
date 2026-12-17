@@ -6,7 +6,7 @@ Guidance for AI agents working in this repo. Human-facing usage lives in [README
 
 **Infrastructure for the public Argus demo** (not currently deployed; hostname is the required `domain` variable): Terraform (state + remote execution in HCP Terraform, org `dragonhound_argus`, workspace `argus-halo`) for two Hetzner CX23 hosts behind Cloudflare. There is no application code here — the suite services run from pinned GHCR images. `web/` is the static project page at `halo.dragonhound.dev`.
 
-- **demo** (public, disposable): Caddy + the studio frontend + lens, curator, quarry, forge, proof, atlas, all **read-only / replay** (no GPU).
+- **demo** (public, disposable): Caddy + the studio frontend + lens, curator, quarry, forge, proof, atlas, all **read-only / replay** (no GPU), plus `csp-reports`, a stdlib CSP report sink whose code is `stack/demo/csp-reports/` (#35).
 - **core** (private net `10.0.1.0/24`, no public data ports): postgres, qdrant, minio, prometheus, grafana (admin-IP only). Restored on first boot from the **tape** (`tape.tar.zst` on R2).
 
 It consumes argus-studio only as the published `frontend` image; studio's root `compose.yaml` is a dev stack and is deliberately *not* reused (docs/adr/0007).
@@ -37,6 +37,7 @@ Each rule names what fails when it is broken. **UNENFORCED** means only this fil
 | Give a service the whole `.env`, or anything but lens the caption key | `check`; `smoke` inspects the containers |
 | Give a service token to anything but its service and Caddy, or send it on another service's route (ADR 0011) | `check`; `smoke` inspects the containers |
 | Mount demo data writable | `check` |
+| Route anything but `POST` to the CSP report sink, or let it keep an IP, user agent beyond family + major, query string or fragment (#35) | `check`; `smoke`; `tests/test_csp_sink.py` |
 | Interpolate a `${VAR}` the rendered env does not define | `check` |
 | Restore a tape or seed over live data, or a tape whose Qdrant minor cannot be checked against the live one | `check` (marker guard); `tests/test_restore_scripts.py`; `SEED_FORCE=1` is the operator override |
 | Put changeable things in `user_data` (ForceNew: an edit replaces the host and loses its volumes, #18) | Partial: `check` limits `write_files`. A value edit fails `scripts/check-plan.py` in the CI plan unless labelled `replace-hosts`; the plan is skipped without `TF_API_TOKEN`, and for forks and Dependabot |

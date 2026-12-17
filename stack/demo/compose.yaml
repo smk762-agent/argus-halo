@@ -53,6 +53,11 @@ services:
       - ARGUS_FORGE_URL=/api/forge
       - ARGUS_PROOF_URL=/api/proof
       - ARGUS_ATLAS_URL=/api/atlas
+      # Where browsers send CSP / Trusted Types reports (Reporting-Endpoints,
+      # argus-studio#224). The trailing slash is the route: Caddy's
+      # /api/csp-reports/* does not match the bare prefix. A studio pin from
+      # before #224 ignores it and reports nowhere.
+      - ARGUS_CSP_REPORT_URL=/api/csp-reports/
       # A UI flag, not a boundary (docs/security.md): the API surface is
       # identical either way, and anyone with curl bypasses it.
       - ARGUS_CURATOR_UI_MODE=demo
@@ -173,6 +178,32 @@ services:
       - /srv/argus/atlas:/data/out/atlas:ro
       - /srv/argus/dem:/data/dem:ro
 
+  csp-reports:
+    # CSP / Trusted Types report sink (#35, docs/adr/0012): stdlib Python on a stock image,
+    # so the service is stack/demo/csp-reports/csp_sink.py and nothing else.
+    # Keeps per-day counts and no PII; read them on the host with
+    # `docker compose -p argus exec csp-reports python /app/csp_sink.py summary`
+    # (runbook). apply.sh installs the script at a fixed path, for the same
+    # inode reason as the Caddyfile, and restarts this container when it changes.
+    # Root inside the container only to own its named volume: no capabilities,
+    # a read-only root filesystem, no privilege gain.
+    image: python:3.13.18-alpine3.25
+    restart: unless-stopped
+    environment:
+      # summary's --origin default: reports about other sites' documents are
+      # filtered out as noise.
+      - CSP_REPORTS_ORIGIN=https://${DOMAIN}
+    command: ["python", "-I", "/app/csp_sink.py", "serve", "--host", "0.0.0.0", "--port", "8106",
+              "--db", "/data/csp-reports.sqlite3"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 64
+    volumes:
+      - /opt/argus/csp_sink.py:/app/csp_sink.py:ro
+      - csp_reports:/data
+
   # Host metrics for the demo tier. network_mode: host ignores Docker's
   # port publishing, so the listen address is the only thing that keeps
   # :9100 off the public interface. It is local.demo_private_ip (main.tf),
@@ -194,3 +225,4 @@ services:
 
 volumes:
   caddy_data:
+  csp_reports:

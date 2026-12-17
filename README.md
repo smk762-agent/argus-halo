@@ -15,6 +15,7 @@ flowchart TB
   subgraph demo[demo host: public, disposable]
     caddy[Caddy<br/>edge refusals, body caps] --> studio[argus-studio]
     caddy --> services[lens, curator, quarry<br/>forge, proof, atlas<br/>read-only]
+    caddy --> sink[csp-reports<br/>counts, no PII]
   end
 
   subgraph core[core host: no public data ports]

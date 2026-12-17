@@ -79,7 +79,7 @@ run "metered_paths_are_rate_limited" {
 
   assert {
     condition = alltrue([
-      for path in ["/api/lens/caption", "/api/curator/scan", "/api/curator/upload"] :
+      for path in ["/api/lens/caption", "/api/curator/scan", "/api/curator/upload", "/api/csp-reports"] :
       strcontains(cloudflare_ruleset.demo_ratelimit.rules[0].expression, "\"${path}\"")
     ])
     error_message = "a metered or writable path dropped out of the rate limit."

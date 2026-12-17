@@ -28,6 +28,15 @@ mkdir -p /srv/argus/samples /srv/argus/quarry /srv/argus/exports \
 # argus-update swap -- the mv replaces the directory entry, not the inode.
 cat Caddyfile > /opt/argus/Caddyfile
 
+# The CSP report sink's code, installed the same way and for the same reason.
+# Its container only reads the file at start, so a change needs a restart,
+# which `compose up` does not do for a bind-mounted file (below).
+sink_changed=""
+if ! cmp -s csp-reports/csp_sink.py /opt/argus/csp_sink.py; then
+  cat csp-reports/csp_sink.py > /opt/argus/csp_sink.py
+  sink_changed=1
+fi
+
 # Seed the read-only mount sources BEFORE the containers that mount them start
 # (#9). A no-op when tape_dump_url is unset or the tape predates the demo/
 # subtree -- though an unseeded quarry answers 503 on /ready and its data
@@ -45,6 +54,9 @@ cat Caddyfile > /opt/argus/Caddyfile
 # in /opt/argus/stack -- an unpinned name would orphan every container and
 # named volume (caddy_data and the origin cert!) on the first in-place update.
 docker compose -p argus -f compose.yaml up -d --remove-orphans
+if [ -n "$sink_changed" ]; then
+  docker compose -p argus -f compose.yaml restart csp-reports
+fi
 
 # A Caddyfile edit does not recreate the caddy container (the file is a bind
 # mount), so reload explicitly. Zero-downtime; a no-op when nothing changed.

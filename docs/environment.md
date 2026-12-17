@@ -71,6 +71,8 @@ is a `user_data` change, which replaces the host. They ride `argus-update`:
 | `ATLAS_ALLOW_BAKE` | atlas | empty | empty is off; `POST /bake` stays 403 |
 | `ATLAS_ALLOW_OSM` | atlas | empty | empty is off; the host is not an Overpass proxy |
 | `ATLAS_JOBS_DIR` / `ATLAS_DEM_DIR` | atlas | image defaults | mount targets; both `:ro` |
+| `ARGUS_CSP_REPORT_URL` | frontend | `/api/csp-reports/` | where browsers send CSP reports (argus-studio#224); the slash is the route |
+| `CSP_REPORTS_ORIGIN` | csp-reports | `https://${DOMAIN}` | the summary drops reports about other origins' documents |
 
 The service tokens (cortex ADR-0012) are write credentials: lens, curator and
 forge refuse every write without theirs. Caddy adds each one on its service's

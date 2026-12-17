@@ -304,7 +304,7 @@ if "lower(http.request.uri.path)" not in expr:
 # has already matched -- so every rate-limited path must sit under a routed
 # namespace, or the rule guards nothing.
 orphans = sorted(p for p in limited
-                 if not any(p.startswith(ns + "/") for ns in routed))
+                 if not any(p == ns or p.startswith(ns + "/") for ns in routed))
 if orphans:
     sys.exit(f"error: waf.tf rate-limits paths under no routed namespace: {orphans}; "
              f"routed namespaces are {sorted(routed)}")
@@ -341,8 +341,10 @@ env = compose["services"]["frontend"].get("environment") or []
 urls = {}
 for entry in env:
     key, _, value = str(entry).partition("=")
-    if re.fullmatch(r"ARGUS_[A-Z0-9]+_URL", key):
-        urls[key] = value
+    if re.fullmatch(r"ARGUS_[A-Z0-9_]+_URL", key):
+        # A POST target may need the slash its route matches on
+        # (ARGUS_CSP_REPORT_URL=/api/csp-reports/); the namespace is the same.
+        urls[key] = value.rstrip("/")
 if not urls:
     sys.exit("error: the frontend service sets no ARGUS_*_URL -- studio resolves "
              "its API bases from the environment per request (argus-studio#56)")
@@ -447,6 +449,24 @@ for name, svc in tiers["demo"].items():
     rw = [v for v in svc.get("volumes") or [] if v.startswith("/srv/") and not v.endswith(":ro")]
     if rw:
         sys.exit(f"error: demo data must be mounted read-only; {name} has {rw}")
+
+# The CSP report sink (#35) is the one service whose code ships in this repo,
+# on a stock image, so its posture is declared here rather than by an image:
+# no capabilities, nothing writable but its own volume, its code read-only, and
+# no secret beyond what it needs (none). Its route forwards POST alone, so the
+# counts it holds are read on the host, never through the edge.
+sink = tiers["demo"]["csp-reports"]
+if sink.get("read_only") is not True or sink.get("cap_drop") != ["ALL"] \
+        or "no-new-privileges:true" not in (sink.get("security_opt") or []):
+    sys.exit("error: csp-reports must run read_only, with cap_drop [ALL] and no-new-privileges")
+if "/opt/argus/csp_sink.py:/app/csp_sink.py:ro" not in (sink.get("volumes") or []):
+    sys.exit("error: csp-reports must mount its code read-only from /opt/argus/csp_sink.py (apply.sh installs it)")
+if set(env_of(sink)) != {"CSP_REPORTS_ORIGIN"}:
+    sys.exit(f"error: csp-reports needs only CSP_REPORTS_ORIGIN; found {sorted(env_of(sink))}")
+route = re.search(r"handle_path /api/csp-reports/\*\s*\{(.*?)\n  \}", caddyfile, re.S)
+if not route or not re.search(r"@notpost not method POST\s+respond @notpost [^\n]*405", route.group(1)) \
+        or "max_size" not in route.group(1):
+    sys.exit("error: /api/csp-reports/* must refuse every method but POST with 405 and cap the body")
 
 # Every service's published port set: only Caddy faces out.
 out = sorted(n for n, svc in tiers["demo"].items() if svc.get("ports"))

@@ -152,6 +152,21 @@
     reverse_proxy atlas:8105
   }
 
+  # CSP / Trusted Types reports (#35). Studio names this endpoint in
+  # Reporting-Endpoints / report-to (argus-studio#224), so browsers POST here.
+  # The sink keeps counts and nothing it could identify a visitor by; its read
+  # side (`csp_sink.py summary`) is run on the host and never routed, so only
+  # POST passes. A Reporting API batch is a few KB: cap it well below the
+  # other tiers. Rate-limited in waf.tf with the caption and scan paths.
+  handle_path /api/csp-reports/* {
+    @notpost not method POST
+    respond @notpost "reports are POSTed here" 405
+    request_body {
+      max_size 64KB
+    }
+    reverse_proxy csp-reports:8106
+  }
+
   handle {
     reverse_proxy frontend:3000
   }

@@ -10,6 +10,13 @@
 # Scan-root containment bounds where an upload lands, not how often it arrives,
 # so containment is not a substitute for a cap. Body size is capped separately, in the demo Caddyfile.
 #
+# /api/csp-reports (#35) is in scope for the same reason: an unauthenticated
+# write, here into the report store. Browsers batch Reporting API reports and
+# deliver them about once a minute, so real traffic stays far under the cap. The
+# rule has one counter per client for all its paths, so a client that floods
+# the sink is also held off captioning for the 10 s block -- the cost of the
+# free plan's single rule, and only to a client that is already misbehaving.
+#
 # Deliberately NOT covered: /api/curator/folders and /api/curator/thumb (a folder
 # view fires thumb once per tile, so this cap would trip on a single
 # legitimate page load), and /api/curator/export (curator refuses it outright
@@ -41,14 +48,14 @@
 resource "cloudflare_ruleset" "demo_ratelimit" {
   zone_id     = var.cloudflare_zone_id
   name        = "argus-halo edge rate limit"
-  description = "Throttle the keyed caption/scan endpoints per client IP."
+  description = "Throttle the keyed caption/scan endpoints and the report sink per client IP."
   kind        = "zone"
   phase       = "http_ratelimit"
 
   rules = [{
     ref         = "caption_scan_upload_ratelimit"
-    description = "Cap lens caption + curator scan/upload per IP (metered upstream + the one write endpoint)"
-    expression  = "(lower(http.request.uri.path) in {\"/api/lens/caption\" \"/api/curator/scan\" \"/api/curator/upload\"} or starts_with(lower(http.request.uri.path), \"/api/lens/caption/\") or starts_with(lower(http.request.uri.path), \"/api/curator/scan/\") or starts_with(lower(http.request.uri.path), \"/api/curator/upload/\"))"
+    description = "Cap lens caption + curator scan/upload + CSP reports per IP (metered upstream + the unauthenticated writes)"
+    expression  = "(lower(http.request.uri.path) in {\"/api/lens/caption\" \"/api/curator/scan\" \"/api/curator/upload\" \"/api/csp-reports\"} or starts_with(lower(http.request.uri.path), \"/api/lens/caption/\") or starts_with(lower(http.request.uri.path), \"/api/curator/scan/\") or starts_with(lower(http.request.uri.path), \"/api/curator/upload/\") or starts_with(lower(http.request.uri.path), \"/api/csp-reports/\"))"
     action      = "block"
     ratelimit = {
       characteristics     = ["ip.src", "cf.colo.id"]
