@@ -16,7 +16,18 @@ Grafana holds no store credential
 To add a key: declare the Terraform variable, thread it into that tier's
 `templatefile(...)`, add it to the template's `.env` block, and list it on the
 service. A changed `.env` value is a `user_data` change and replaces the host;
-a fixed setting belongs on the service instead. Where each value comes from:
+a fixed setting belongs on the service instead.
+
+Rotating any `random_password` (postgres, minio, grafana, the service tokens) is
+that kind of change. Core's Postgres, Qdrant and MinIO data and the demo's
+Caddy certificate live on the host's disk: there is no separate volume, so the
+replacement destroys them. [ADR 0008](adr/0008-fetch-service-definitions-not-user-data.md)
+keeps these secrets in `user_data` on purpose. Before a rotation, refresh
+`tape_dump_url` and let core restore from the tape; the runbook sections
+*Rotate a credential* and *Seed the tape* are the procedure. A rotation without
+a fresh tape brings core back with empty stores.
+
+Where each value comes from:
 
 - **Sensitive / operator-supplied** → a **Sensitive** HCP workspace variable.
 - **Generated** → a `random_password` resource (never printed, never committed).

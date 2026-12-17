@@ -152,8 +152,8 @@ terraform apply         # type 'yes' at the prompt
 
 Expected resource graph on a clean apply (14 resources):
 
-The demo host now runs nine containers: `caddy`, `frontend`, `lens`, `curator`,
-`quarry`, `forge`, `proof`, `atlas`, `csp-reports` — plus `node-exporter`. Core is unchanged.
+The demo host runs 10 containers: `caddy`, `frontend`, `lens`, `curator`,
+`quarry`, `forge`, `proof`, `atlas`, `csp-reports`, `node-exporter`. Core is unchanged.
 
 - `hcloud_ssh_key.admin`
 - `hcloud_network.argus` + `hcloud_network_subnet.argus`
@@ -468,7 +468,7 @@ workspace variable.
 | `plan`: organization not found | org name typo in `versions.tf` | match `dragonhound_argus`, re-init |
 | `plan`: `server_type … cannot be built in location …` | plan retired, or out of stock in that location | the error lists what IS available there — set `server_type` (or `location`) to one of them |
 | Demo returns 502 | a backend container is down but Caddy is up | the §4 `compose ps` invocation (and `logs`) on demo — the env prefix matters, the compose file interpolates from `.env`/`deploy.env` |
-| Demo returns 521/522, nothing listening | one image failed to pull, so `compose up` aborted the whole stack | the §4 `compose ps` invocation with `-a` on demo will be empty; confirm every image in the compose is pullable — the seven GHCR pins **and** the Docker Hub ones (`caddy:2`, `node-exporter`), whose pull failure aborts identically. `check-cloud-init.sh` asserts all of them per PR |
+| Demo returns 521/522, nothing listening | one image failed to pull, so `compose up` aborted the whole stack | the §4 `compose ps` invocation with `-a` on demo will be empty; confirm every image in the compose is pullable — the seven GHCR pins (`studio`, `lens`, `curator`, `quarry`, `forge`, `proof`, `atlas`) **and** the Docker Hub ones (`caddy`, `python`, `node-exporter`), whose pull failure aborts identically. `check-cloud-init.sh` asserts all of them per PR |
 | `413` on an upload | body exceeds the 32 MB cap in the demo Caddyfile | raise `max_size` in the `/api/curator/*` block, or split the upload |
 | `apply`: Cloudflare 403 on the zone setting | token predates `cloudflare_zone_setting`, lacks Zone Settings:Edit | add the permission to the token, update the workspace variable |
 | Redirect loop / TLS handshake errors | zone drifted off Full (strict) | re-`apply` — `cloudflare_zone_setting.ssl` puts it back |

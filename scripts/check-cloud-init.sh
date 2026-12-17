@@ -478,6 +478,9 @@ route = re.search(r"handle_path /api/csp-reports/\*\s*\{(.*?)\n  \}", caddyfile,
 if not route or not re.search(r"@notpost not method POST\s+respond @notpost [^\n]*405", route.group(1)) \
         or "max_size" not in route.group(1):
     sys.exit("error: /api/csp-reports/* must refuse every method but POST with 405 and cap the body")
+lens_route = re.search(r"handle_path /api/lens/\*\s*\{(.*?)\n  \}", caddyfile, re.S)
+if not lens_route or "max_size" not in lens_route.group(1):
+    sys.exit("error: /api/lens/* must cap request_body; caption accepts a body and nothing else bounds its bytes")
 
 # Every service's published port set: only Caddy faces out.
 out = sorted(n for n, svc in tiers["demo"].items() if svc.get("ports"))
@@ -536,17 +539,32 @@ for p in sys.argv[1:]:
 print("\n".join(seen))
 PY
 )"
-while IFS= read -r image; do
-  [ -n "$image" ] || continue
-  # A digest pin (`name@sha256:hex`) works too: the manifest URL takes the
-  # digest as the tag.
+# Prints "name\ntag". A tag's colon sits in the last path segment (`name:tag`).
+# A colon before that is a registry port (`registry.example:5000/app`); splitting
+# on the last colon anywhere treats the port as the tag and queries the wrong repo.
+# A digest pin (`name@sha256:hex`) uses the digest as the tag.
+image_ref() {
+  local image="$1" name tag last
   if [[ "$image" == *@sha256:* ]]; then
     name="${image%@sha256:*}"
     tag="sha256:${image##*@sha256:}"
   else
-    ref="$image"; case "$ref" in *:*) ;; *) ref="$ref:latest";; esac
-    name="${ref%:*}" tag="${ref##*:}"
+    name="$image"
+    tag="latest"
+    last="${image##*/}"
+    if [[ "$last" == *:* ]]; then
+      tag="${last##*:}"
+      name="${image%:*}"
+    fi
   fi
+  printf '%s\n%s\n' "$name" "$tag"
+}
+
+while IFS= read -r image; do
+  [ -n "$image" ] || continue
+  ref="$(image_ref "$image")"
+  name="${ref%%$'\n'*}"
+  tag="${ref#*$'\n'}"
   case "$name" in
     ghcr.io/*) registry="ghcr.io"; path="${name#ghcr.io/}"
                token_url="https://ghcr.io/token?scope=repository:$path:pull" ;;

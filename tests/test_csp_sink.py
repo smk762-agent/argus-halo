@@ -3,7 +3,9 @@ import http.client
 import importlib.util
 import io
 import json
+import socket
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -28,6 +30,7 @@ def tt_report(**body):
 
 @pytest.fixture
 def server(tmp_path):
+    sink.Handler.hits = {}
     sink.Handler.store = sink.Store(str(tmp_path / "db.sqlite3"))
     srv = ThreadingHTTPServer(("127.0.0.1", 0), sink.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -60,6 +63,11 @@ def test_urls_keep_origin_and_path_only():
     assert sink.strip_url("data:text/html;base64,PHNjcmlwdD4=") == "data"
     assert sink.strip_url("chrome-extension://abc/x.js?y") == "chrome-extension://abc"
     assert sink.strip_url("") == ""
+    assert sink.strip_url("//user:secret@demo.test/a/b?q=1#f") == "demo.test/a/b"
+    assert sink.strip_url("user:pass@demo.test/a") == "demo.test/a"
+    assert "secret" not in sink.strip_url("//user:secret@demo.test/a")
+    assert sink.strip_url("localhost:8080/app") == "localhost:8080/app"
+    assert sink.strip_url("example.com:443") == "example.com:443"
 
 
 def test_browser_is_family_and_major_only():
@@ -95,6 +103,17 @@ def test_the_legacy_format_is_accepted():
     assert rows[0]["directive"] == "script-src-elem"
     assert rows[0]["blocked"] == "https://cdn.test/s.js"
     assert rows[0]["browser"] == "Chrome 131"
+
+
+def test_a_csp_report_batch_is_not_wrapped_into_one_list():
+    # Way in: POST body that is a JSON array with Content-Type application/csp-report.
+    # parse() used to wrap every legacy body in another list, so normalise saw a list and dropped the batch.
+    one = {"csp-report": {"document-uri": "https://demo.test/a", "blocked-uri": "inline",
+                          "violated-directive": "script-src", "disposition": "enforce"}}
+    two = {"csp-report": {"document-uri": "https://demo.test/b", "blocked-uri": "eval",
+                          "violated-directive": "script-src", "disposition": "enforce"}}
+    rows = sink.parse(json.dumps([one, two]), "application/csp-report", CHROME)
+    assert [r["blocked"] for r in rows] == ["inline", "eval"]
 
 
 def test_other_report_types_are_ignored():
@@ -134,6 +153,73 @@ def test_unique_junk_cannot_grow_the_store(tmp_path, monkeypatch):
     (keys,) = store.db.execute("SELECT count(*) FROM counts").fetchone()
     (total,) = store.db.execute("SELECT sum(n) FROM counts").fetchone()
     assert (keys, total) == (4, 10)  # three real keys and the overflow row
+
+
+def test_samples_follow_the_same_filters_as_the_counts(server):
+    # Way in: two reports that share directive, sink and blocked but differ in
+    # disposition and document. summary() used to attach every sample to the group.
+    srv, db = server
+    enforce = tt_report(disposition="enforce", sample="Element innerHTML|kept")
+    report_only = tt_report(disposition="report", sample="Element innerHTML|report-only")
+    foreign = tt_report(disposition="enforce", sample="Element innerHTML|foreign",
+                        documentURL="https://elsewhere.test/x")
+    assert post(srv, json.dumps([enforce, report_only, foreign]))[0] == 204
+    got = summarise(db, 'origin="https://demo.test"')
+    groups = {(v["disposition"], v["blocked"]): v for v in got["violations"]}
+    kept = [s["sample"] for s in groups[("enforce", "trusted-types-sink")]["samples"]]
+    assert kept == ["Element innerHTML|kept"]
+    assert [s["sample"] for s in groups[("report", "trusted-types-sink")]["samples"]] == [
+        "Element innerHTML|report-only"]
+
+
+def test_a_stalled_post_body_does_not_pin_the_handler(server):
+    # Way in: POST with Content-Length and no body. do_POST used to block in rfile.read forever.
+    srv, _ = server
+    started = time.monotonic()
+    sock = socket.create_connection(srv.server_address, timeout=8)
+    try:
+        sock.sendall(
+            b"POST / HTTP/1.1\r\nHost: t\r\nContent-Type: application/reports+json\r\n"
+            b"Content-Length: 20\r\nConnection: close\r\n\r\n")
+        sock.settimeout(8)
+        try:
+            sock.recv(64)
+        except (TimeoutError, OSError):
+            pass
+    finally:
+        sock.close()
+    assert time.monotonic() - started < 7
+
+
+def test_a_client_past_the_sink_limit_is_refused(server):
+    srv, _ = server
+    body = json.dumps([tt_report()])
+    for _ in range(sink.RATE_MAX):
+        assert post(srv, body)[0] == 204
+    assert post(srv, body, headers={"CF-Connecting-IP": "203.0.113.9"})[0] == 204
+    assert post(srv, body)[0] == 429
+
+
+def test_summary_closes_its_connection(tmp_path, monkeypatch):
+    store = sink.Store(str(tmp_path / "db"))
+    store.add([sink.normalise(tt_report(), "")])
+    closed = []
+    real = sink.sqlite3.connect
+
+    class Tracking:
+        def __init__(self, db):
+            self._db = db
+
+        def close(self):
+            closed.append(True)
+            self._db.close()
+
+        def __getattr__(self, name):
+            return getattr(self._db, name)
+
+    monkeypatch.setattr(sink.sqlite3, "connect", lambda *a, **k: Tracking(real(*a, **k)))
+    summarise(tmp_path / "db")
+    assert closed == [True]
 
 
 def test_noise_is_filtered_unless_asked_for(server):

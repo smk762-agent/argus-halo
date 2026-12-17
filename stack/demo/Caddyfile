@@ -108,6 +108,12 @@
   # /caption/url would otherwise pass its own check), LENS_READ_ONLY,
   # LENS_URL_FETCH=off and the waf.tf rate limit.
   handle_path /api/lens/* {
+    # /caption takes an image body. The edge rate limit counts requests, not
+    # bytes, and the body is read before lens refuses anything, so cap it
+    # here. Same bound as the other body-accepting namespaces on this host.
+    request_body {
+      max_size 32MB
+    }
     reverse_proxy lens:8100 {
       header_up Authorization "Bearer {env.ARGUS_LENS_API_TOKEN}"
     }
@@ -168,14 +174,19 @@
   # The sink keeps counts and nothing it could identify a visitor by; its read
   # side (`csp_sink.py summary`) is run on the host and never routed, so only
   # POST passes. A Reporting API batch is a few KB: cap it well below the
-  # other tiers. Rate-limited in waf.tf with the caption and scan paths.
+  # other tiers. The sink limits posts per client itself. It is not on the
+  # Cloudflare rule, so a flood of reports does not hold off caption or scan.
+  # Caddy replaces CF-Connecting-IP with the value Cloudflare set, and the
+  # sink uses that only as the rate-limit key.
   handle_path /api/csp-reports/* {
     @notpost not method POST
     respond @notpost "reports are POSTed here" 405
     request_body {
       max_size 64KB
     }
-    reverse_proxy csp-reports:8106
+    reverse_proxy csp-reports:8106 {
+      header_up CF-Connecting-IP {http.request.header.CF-Connecting-IP}
+    }
   }
 
   handle {

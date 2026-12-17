@@ -21,8 +21,9 @@ DAG (Postgres), the vectors (Qdrant), and the blobs (MinIO), in one
 on *every* first boot, so a stale URL means a rebuilt core comes up with empty
 stores. The restore fails loudly and names expiry as the likely cause, but it
 fails inside cloud-init where nobody is watching. Refresh the URL before any
-planned core replace, or publish the tape at a stable address — it is a build
-artifact, not a secret, and nothing about it needs to be presigned.
+planned core replace. Keep the URL presigned. The tape is a Postgres dump,
+every Qdrant collection and the MinIO bucket; a stable public address would
+expose all of it with no expiry and no way to revoke it.
 
 Qdrant snapshots only restore into the **same minor version**, so this is checked
 on both sides. `make tape` reads the minor straight out of the qdrant image pin in
