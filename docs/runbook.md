@@ -108,6 +108,14 @@ What's left:
 - [ ] The Cloudflare token carries **Zone Settings:Edit** (SSL mode) and **Zone WAF:Edit**
       (the rate limit) as well as DNS and R2. Without WAF, `plan` only warns
       ("failed to make http request for the dry run … 403") and `apply` fails.
+- [ ] **Know what curator's scan root will hold.** It is the demo seed's `samples`
+      tier, mounted read-only, and nothing else fills it: it holds the 34-image
+      PD/CC0 corpus only once `restore-seed.sh` has run from a tape that carries
+      `demo/samples` (§5). Without one, `live` mode opens an empty folder browser
+      ([#14](https://github.com/smk762/argus-halo/issues/14)), so keep the crowd on
+      `demo` mode until it is seeded. Before a live walkthrough, check it on the demo host:
+      `docker compose -p argus exec curator sh -c 'find "$ARGUS_CURATOR_SCAN_ROOT" -type f | wc -l'`
+      should print 34, not 0.
 - [ ] `terraform plan` output has been reviewed and matches expectations.
 
 **Public exposure — keep the crowd on `demo` mode.** The compose sets
