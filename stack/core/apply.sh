@@ -16,6 +16,11 @@ set +a
 # Scrape targets carry host private IPs, which prometheus cannot read from its
 # environment -- render them in here. $-substitution only for the two names
 # listed, so a future ${...} in the template cannot be swallowed silently.
+# envsubst renders an unset listed name as "" (set -u does not reach it), which
+# would leave a `:9100` target and a reload prometheus rejects -- with only a
+# warning below. Refuse before anything is written.
+: "${PRIVATE_IP:?is unset or empty -- prometheus.yml would get an empty scrape target}"
+: "${DEMO_PRIVATE_IP:?is unset or empty -- prometheus.yml would get an empty scrape target}"
 envsubst '$PRIVATE_IP $DEMO_PRIVATE_IP' \
   < prometheus.yml.tpl > /opt/argus/prometheus.yml
 

@@ -31,7 +31,9 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
     volumes: ["/opt/argus/data/postgres:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U argus"]
+      # $$: the container's own POSTGRES_USER at check time, so a renamed role
+      # is the one probed.
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\""]
       interval: 10s
       retries: 5
 
@@ -106,10 +108,11 @@ services:
     image: grafana/grafana:13.4.0
     restart: unless-stopped
     # Public on purpose (see the header): admin_ip reaches it through the
-    # firewall. Host port is a compose-level value; the in-container port comes from
-    # GF_SERVER_HTTP_PORT in .env (deploy.env carries the same number as
-    # GRAFANA_PORT for this line).
-    ports: ["${GRAFANA_PORT}:${GRAFANA_PORT}"]
+    # firewall. Host port is GRAFANA_PORT (deploy.env, the number the firewall
+    # opens); the container side is GF_SERVER_HTTP_PORT, the variable Grafana
+    # itself listens on, so the mapping always lands on the live listener.
+    # Both are rendered from var.grafana_port.
+    ports: ["${GRAFANA_PORT}:${GF_SERVER_HTTP_PORT}"]
     environment:
       - GF_SERVER_HTTP_PORT=${GF_SERVER_HTTP_PORT}
       - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD}

@@ -188,7 +188,9 @@ def probe():
                  "/api/atlas/controls", "/api/atlas/controls/", "/api/atlas/controls/x",
                  "/api/atlas/tiles", "/api/atlas/tiles/", "/api/atlas/tiles/x", "/api/atlas/osm/x"):
         refused("POST", path, 403, contains="not available on the public demo")
-    refused("POST", "/api/lens/admin/unload", 404, contains="admin endpoints are not exposed")
+    for path in ("/api/lens/admin/unload", "/api/curator/scan/x/admin", "/api/proof/jobs/ADMIN/x",
+                 "/api/quarry/a/b/%61dmin"):
+        refused("POST", path, 404, contains="admin endpoints are not exposed")
 
     print("refused by the service itself")
     refused("POST", "/run", 403, direct="forge")

@@ -56,6 +56,17 @@
   handle @admin {
     respond "admin endpoints are not exposed on this host" 404
   }
+  # A middle `*` matches ONE segment, so the pair above misses an /admin
+  # nested deeper (/api/lens/v1/admin, /api/curator/scan/<id>/admin/x).
+  # This catches the segment at any depth below the namespace. path_regexp
+  # is case-sensitive where `path` is not, hence (?i); it sees the decoded
+  # path, so %61dmin is caught too. Still exact-segment: /x/administrator
+  # passes. A separate matcher because two matcher types under one name are
+  # ANDed, not ORed. Same ordering rule; check-cloud-init.sh enforces both.
+  @admin_nested path_regexp admin_nested (?i)^/api/[^/]+/.+/admin(/.*)?$
+  handle @admin_nested {
+    respond "admin endpoints are not exposed on this host" 404
+  }
 
   # Routes this demo never calls that write, remove, fetch or spend. Every one
   # is also refused by its service's own config where the service offers a

@@ -3,6 +3,7 @@
 No PyYAML: the validator's environment does not have it, and these assertions
 are string checks on the lines compose interpolates.
 """
+import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -12,17 +13,24 @@ def _text(rel):
     return (REPO / rel).read_text()
 
 
+def listen_addresses(text):
+    """Every --web.listen-address value outside a comment."""
+    code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    return re.findall(r"--web\.listen-address[= ]\s*([^\s\"']+)", code)
+
+
+def test_listen_addresses_are_read_from_code_not_comments():
+    text = '# "--web.listen-address=10.0.1.20:9100"\n      - "--web.listen-address=0.0.0.0:9100"\n'
+    assert listen_addresses(text) == ["0.0.0.0:9100"]
+
+
 def test_demo_node_exporter_binds_the_private_address():
-    text = _text("stack/demo/compose.yaml")
-    assert "--web.listen-address=:9100" not in text
-    assert "--web.listen-address=10.0.1.20:9100" in text
+    assert listen_addresses(_text("stack/demo/compose.yaml")) == ["10.0.1.20:9100"]
     assert 'demo_private_ip = "10.0.1.20"' in _text("main.tf")
 
 
 def test_core_node_exporter_binds_its_private_address():
-    text = _text("stack/core/compose.yaml")
-    assert "--web.listen-address=:9100" not in text
-    assert "--web.listen-address=${PRIVATE_IP}:9100" in text
+    assert listen_addresses(_text("stack/core/compose.yaml")) == ["${PRIVATE_IP}:9100"]
 
 
 def test_forge_does_not_enable_cors():
@@ -38,3 +46,20 @@ def test_proof_dirs_are_children_of_the_mount():
     assert "ARGUS_PROOF_EXPORTS_DIR=${PROOF_HOME}/exports" in text
     assert "ARGUS_PROOF_RUNS_DIR=${PROOF_HOME}/runs" in text
     assert "/srv/argus/proof:${PROOF_HOME}:ro" in text
+
+
+def test_postgres_healthcheck_probes_the_configured_user():
+    # Pack pack-argus-halo-50759af218: a literal `-U argus` probes a role the
+    # service may not have; $$ defers to the container's POSTGRES_USER.
+    text = _text("stack/core/compose.yaml")
+    assert "pg_isready -U argus" not in text
+    assert 'pg_isready -U \\"$$POSTGRES_USER\\"' in text
+    assert "- POSTGRES_USER=${POSTGRES_USER}" in text
+
+
+def test_grafana_publishes_onto_the_port_it_listens_on():
+    # Pack pack-argus-halo-ca7cdc8544: the container side of the mapping is the
+    # variable Grafana listens on, not a second copy of the host port.
+    text = _text("stack/core/compose.yaml")
+    assert 'ports: ["${GRAFANA_PORT}:${GF_SERVER_HTTP_PORT}"]' in text
+    assert "- GF_SERVER_HTTP_PORT=${GF_SERVER_HTTP_PORT}" in text

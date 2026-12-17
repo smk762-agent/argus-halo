@@ -304,12 +304,22 @@ Skip for an empty-store demo. To seed from a recorded pipeline run:
 3. Re-apply (which recreates core and restores on first boot), or re-run the
    restore in place. The URL is baked into the on-host script at plan time, so
    pass a fresh one explicitly rather than expecting the script to pick up the
-   workspace variable:
+   workspace variable.
+
+The presigned URL is a bearer credential for the whole tape, so keep it off
+command lines: a URL typed into the `ssh` command lands in your shell history
+and in the host's process list while the restore runs. Paste it at a silent
+prompt and send it over ssh's stdin, where only the restore's environment sees it:
 
 ```bash
-ssh root@$(terraform output -raw core_ipv4) \
-  "TAPE_DUMP_URL='<the presigned url>' /opt/argus/stack/restore-tape.sh"
+read -rs TAPE_URL   # paste the presigned url, then Enter; nothing is echoed or recorded
+printf '%s\n' "$TAPE_URL" | ssh root@$(terraform output -raw core_ipv4) \
+  'IFS= read -r TAPE_DUMP_URL && export TAPE_DUMP_URL && /opt/argus/stack/restore-tape.sh'
 ```
+
+A presign cannot be revoked on its own: it lapses within 7 days. If one leaks
+sooner, roll the R2 API token that signed it (that invalidates every URL it
+signed), then rebuild with `make tape`.
 
 `restore-tape.sh` seeds all three stores — Postgres, then Qdrant (uploads each
 `qdrant/*.snapshot`, which recreates the collection), then MinIO (mirrors
@@ -328,10 +338,14 @@ old seed, so a tier the new tape lacks ends up empty; then restart the services,
 which may still hold deleted files open:
 
 ```bash
-ssh root@$(terraform output -raw demo_ipv4) \
-  "SEED_FORCE=1 TAPE_DUMP_URL='<the presigned url>' /opt/argus/stack/restore-seed.sh && \
-   docker compose -p argus restart"
+read -rs TAPE_URL   # as above: the url never reaches a command line
+printf '%s\n' "$TAPE_URL" | ssh root@$(terraform output -raw demo_ipv4) \
+  'IFS= read -r TAPE_DUMP_URL && export TAPE_DUMP_URL SEED_FORCE=1 &&
+   /opt/argus/stack/restore-seed.sh && docker compose -p argus restart'
 ```
+
+A tape with no `demo/` subtree is refused under `SEED_FORCE=1` and the current
+seed is left as it is: a forced re-seed needs a tape that carries the demo tiers.
 
 Re-seed through the script rather than untarring by hand: a hand-copied pool
 keeps whatever restrictive modes the tape carries, and quarry then 500s on
@@ -343,12 +357,11 @@ every read through its read-only mount.
 > a transport failure and says which in `/var/log/cloud-init-output.log`, but it
 > fails inside cloud-init where nobody is watching. **Before any planned core
 > replace** — a `random_password` rotation, a cloud-init edit, a `server_type`
-> change — re-run `make tape` and refresh the variable. For a demo you rebuild
-> often you can publish the tape at a stable address instead, but only while it
-> holds nothing but public demo data (the PD/CC0 corpus and the lineage, vectors
-> and reports made from it): anyone who finds that address can read the whole
-> tape, with no expiry and no way to revoke it. A tape built from anything
-> private stays presigned.
+> change — re-run `make tape` and refresh the variable. Keep the tape presigned
+> even for a demo you rebuild often: it is a whole Postgres dump, every Qdrant
+> collection and the MinIO bucket, and a stable public address would expose all
+> of it with no expiry and no way to revoke it, resting on every table, vector and
+> blob having been classed as public by hand.
 
 **Qdrant minors are checked on both sides.** A snapshot only restores into a
 matching minor, so `make tape` refuses to build against a local Qdrant whose minor
@@ -453,7 +466,7 @@ workspace variable.
 | Redirect loop / TLS handshake errors | zone drifted off Full (strict) | re-`apply` — `cloudflare_zone_setting.ssl` puts it back |
 | Can reach a store port publicly | firewall/binding regression | check compose binds `${PRIVATE_IP}:PORT`, not `0.0.0.0` |
 | Restore didn't run | marker present or no URL | remove `.tape-restored`, set `tape_dump_url` |
-| Core rebuilt with empty stores | presigned `tape_dump_url` expired (R2 max 7d) | `make tape`, then `TAPE_DUMP_URL='<new url>' /opt/argus/stack/restore-tape.sh` on core — and set the workspace variable too, or the next rebuild repeats it. See §5 |
+| Core rebuilt with empty stores | presigned `tape_dump_url` expired (R2 max 7d) | `make tape`, then re-run the restore on core as §5 shows (the URL over ssh's stdin, not on a command line) — and set the workspace variable too, or the next rebuild repeats it. See §5 |
 | Restore says "transport failure", not expiry | network/DNS/TLS, not the URL | retry; the script already retries 3× before giving up |
 | Restore refuses on a Qdrant version mismatch | tape built against a different Qdrant minor than core runs | rebuild the tape against core's Qdrant, or move the pin in `stack/core/compose.yaml` (build-tape.sh reads its minor from there) |
 | `make tape` aborts on a version mismatch | local Qdrant minor ≠ the pinned restore minor | match your local Qdrant; snapshots don't cross minors |

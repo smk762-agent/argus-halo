@@ -24,3 +24,18 @@ def test_a_core_only_tape_is_not_fetched_again(host):
     second = host.run("demo/restore-seed.sh")
     assert second.returncode == 0, second.stderr
     assert "curl " not in host.log.read_text()
+
+
+def test_a_forced_reseed_from_a_core_only_tape_is_refused_not_marked_done(host):
+    # Pack pack-argus-halo-4eb9f0e20c: SEED_FORCE=1 promises the old seed is
+    # replaced, but the no-demo/ path exited 0 before any tier was touched,
+    # keeping the stale seed and recording a successful restore.
+    host.pack({"MANIFEST": "with demo\n", "demo/quarry/pool.db": "old seed\n"})
+    first = host.run("demo/restore-seed.sh")
+    assert first.returncode == 0, first.stderr
+    assert host.files("quarry") == ["pool.db"]
+    host.pack({"MANIFEST": "core only\n"})
+    forced = host.run("demo/restore-seed.sh", SEED_FORCE="1")
+    assert forced.returncode != 0
+    assert "no demo/ subtree" in forced.stderr and "refusing" in forced.stderr
+    assert not (host.srv / "tape.tar.zst").exists()
