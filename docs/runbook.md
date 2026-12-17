@@ -144,8 +144,8 @@ terraform apply         # type 'yes' at the prompt
 
 Expected resource graph on a clean apply (14 resources):
 
-The demo host now runs eight containers: `caddy`, `frontend`, `lens`, `curator`,
-`quarry`, `forge`, `proof`, `atlas` — plus `node-exporter`. Core is unchanged.
+The demo host now runs nine containers: `caddy`, `frontend`, `lens`, `curator`,
+`quarry`, `forge`, `proof`, `atlas`, `csp-reports` — plus `node-exporter`. Core is unchanged.
 
 - `hcloud_ssh_key.admin`
 - `hcloud_network.argus` + `hcloud_network_subnet.argus`
@@ -223,6 +223,25 @@ curl -fsS localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"' | sort | u
 ```
 
 Expect the `node` (core + demo), `postgres`, `qdrant`, and `minio` jobs all `up`.
+
+**CSP reports.** Browsers send CSP and Trusted Types violation reports to
+`/api/csp-reports/` once the studio pin reads `ARGUS_CSP_REPORT_URL`
+(argus-studio#224). The sink keeps per-day counts for 90 days and nothing that
+identifies a visitor. Its read side is a command on the host, never a route:
+
+```bash
+ssh root@$(terraform output -raw demo_ipv4) \
+  "cd /opt/argus/stack && docker compose -p argus exec -T csp-reports python -I /app/csp_sink.py summary"
+# --days 30             window (default 14)
+# --min-count 3         drop sources seen fewer than 3 times (one-offs)
+# --min-version Chrome=120 --min-version Firefox=128   drop old browsers
+# --include-noise       keep extension and other-origin reports (dropped by default)
+# --json                machine-readable, for argus-studio#198's enforce decision
+```
+
+Each line is a disposition, directive and Trusted Types sink or blocked origin + path,
+with its count, the days it was seen, its top browsers and documents, and up to
+five samples with their `source-file:line`.
 
 ---
 

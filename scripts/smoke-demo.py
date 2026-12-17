@@ -72,6 +72,7 @@ def build(work: Path) -> Path:
         if name in DIRECT:
             svc["ports"] = [f"127.0.0.1:1{DIRECT[name]}:{DIRECT[name]}"]
     services["caddy"]["ports"] = [f"127.0.0.1:{EDGE}:80"]
+    shutil.copy(REPO / "stack/demo/csp-reports/csp_sink.py", work / "csp_sink.py")  # apply.sh's install
     caddyfile = (REPO / "stack/demo/Caddyfile").read_text()
     assert "\n{$DOMAIN} {" in caddyfile
     (work / "Caddyfile").write_text(caddyfile.replace("\n{$DOMAIN} {", "\nhttp://{$DOMAIN} {"))
@@ -236,9 +237,63 @@ def probe():
         expect(f"{svc} refuses a foreign Origin", code, 403, text)
 
 
+CSP_BATCH = [{
+    "type": "csp-violation", "age": 10, "url": f"https://{HOST}/curator?visitor=private#frag",
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36",
+    "body": {"documentURL": f"https://{HOST}/curator?visitor=private#frag", "blockedURL": "trusted-types-sink",
+             "effectiveDirective": "require-trusted-types-for", "disposition": "report",
+             "sample": "Element innerHTML|<b>x</b>", "sourceFile": f"https://{HOST}/_next/app.js?v=private",
+             "lineNumber": 7, "columnNumber": 3},
+}, {
+    "type": "csp-violation", "age": 10, "url": f"https://{HOST}/",
+    "user_agent": "Mozilla/5.0 Firefox/115.0",
+    "body": {"documentURL": f"https://{HOST}/", "blockedURL": "chrome-extension://abcdef/inject.js?private",
+             "effectiveDirective": "script-src-elem", "disposition": "report"},
+}]
+
+
+def csp_sink(compose):
+    # The report sink (#35): POST in, 204 out, nothing echoed; every other method
+    # refused at the edge; and what it keeps holds no query string, fragment or
+    # full user agent. Its read side is a command on the host, not a route.
+    print("csp report sink")
+    url = f"http://127.0.0.1:{EDGE}/api/csp-reports/"
+    headers = {"Host": HOST, "Content-Type": "application/reports+json", "X-Forwarded-For": "203.0.113.9"}
+    body = json.dumps(CSP_BATCH).encode()
+    for _ in range(10):  # the container may still be binding
+        code, text, _ = fetch(url, "POST", headers, body)
+        if code != 502:
+            break
+        time.sleep(1)
+    expect("POST /api/csp-reports/ -> 204", code, 204, text)
+    expect("the sink echoes nothing", text, "")
+    code, text, _ = fetch(url, "GET", {"Host": HOST}, None)
+    expect("GET /api/csp-reports/ -> 405 at the edge", code, 405, text)
+    code, _, _ = fetch(url, "POST", headers, b"[" + b" " * 100_000 + b"]")
+    expect("an oversized report body -> 413", code, 413)
+    code, _, _ = fetch(url, "POST", dict(headers, **{"Content-Type": "text/plain"}), body)
+    expect("a non-report content type -> 415", code, 415)
+    out = compose("exec", "-T", "csp-reports", "python", "-I", "/app/csp_sink.py", "summary",
+                  "--json", "--include-noise", capture_output=True, text=True, check=False)
+    expect("summary runs on the host", out.returncode, 0, out.stderr)
+    if out.returncode:
+        return
+    summary = json.loads(out.stdout)
+    sinks = {v["sink"]: v for v in summary["violations"]}
+    expect("a Trusted Types sink is counted", sinks.get("Element innerHTML", {}).get("count"), 1, out.stdout)
+    expect("the browser is family and major only",
+           list(sinks.get("Element innerHTML", {}).get("browsers", {})), ["Chrome 131"], out.stdout)
+    for leak in ("private", "frag", "203.0.113.9", "537.36", "inject.js"):
+        expect(f"the store does not keep {leak!r}", leak in out.stdout, False)
+    noise = compose("exec", "-T", "csp-reports", "python", "-I", "/app/csp_sink.py", "summary", "--json",
+                    capture_output=True, text=True, check=False)
+    expect("extension reports are filtered by default",
+           json.loads(noise.stdout or "{}").get("filtered", {}).get("extension"), 1, noise.stdout)
+
+
 def secrets(compose):
     print("secrets")
-    for svc in ("frontend", "caddy", "lens", "curator", "quarry", "forge", "proof", "atlas"):
+    for svc in ("frontend", "caddy", "lens", "curator", "quarry", "forge", "proof", "atlas", "csp-reports"):
         ps = compose("ps", "-q", svc, capture_output=True, text=True, check=False)
         ids = ps.stdout.split() if ps.returncode == 0 else []
         expect(f"{svc} is running", bool(ids), True, ps.stderr or "")
@@ -283,6 +338,7 @@ def main():
                     break
                 time.sleep(3)
             probe()
+            csp_sink(compose)
             secrets(compose)
             if failures:
                 compose("ps", "-a")

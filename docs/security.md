@@ -39,6 +39,9 @@ compose file, Caddyfile and pins, then checks that:
 - lens and curator refuse cross-site writes;
 - only lens holds the caption key, and each service token is held only by its
   service and Caddy;
+- the CSP report sink answers `POST` with an empty `204`, refuses every other
+  method at the edge, caps the body, and stores no query string, fragment, IP
+  or full user agent;
 - on a pin that enforces service tokens, lens, curator and forge answer `401` to
   a write without one behind the edge.
 
@@ -53,6 +56,11 @@ would make the probe destructive. Their edge refusal is asserted statically by
 - Cloudflare matches raw paths while Caddy normalises them first, so
   `/api/lens//caption` is routed but not rate-limited unless URL normalisation
   is enabled on the zone. The plan allows a single rate-limit rule.
+- `/api/csp-reports/` takes unauthenticated writes into its own store. The
+  edge rate limit and a cap on distinct keys per day bound it; a flood can
+  skew the counts but cannot grow the store without limit. That rate-limit rule
+  also covers caption and scan, so a client that floods the sink is held off
+  those for the 10 s block too.
 - `/api/curator/folders` and `/thumb` are not rate-limited: a folder view fires
   `thumb` once per tile.
 - Generated secrets are in Terraform state, which is why state lives in HCP

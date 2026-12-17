@@ -36,6 +36,7 @@ def smoke(monkeypatch, tmp_path):
     monkeypatch.setattr(mod, "build", build)
     monkeypatch.setattr(mod, "call", lambda *a, **kw: (200, "", {}))
     monkeypatch.setattr(mod, "probe", lambda: None)
+    monkeypatch.setattr(mod, "csp_sink", lambda compose: None)
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
     mod.calls = []
     mod.work = work
@@ -107,7 +108,7 @@ def test_a_service_with_no_containers_is_a_failed_check_not_a_crash(smoke):
     smoke.ps_out = ""
     smoke.secrets(lambda *a, **kw: smoke.subprocess.run(["docker", "compose", "-f", "x", *a], **kw))
     assert "frontend is running" in smoke.failures
-    assert len([f for f in smoke.failures if f.endswith("is running")]) == 8
+    assert len([f for f in smoke.failures if f.endswith("is running")]) == 9
 
 
 def test_a_service_token_outside_its_service_and_caddy_fails(smoke, monkeypatch):
@@ -122,7 +123,7 @@ def test_a_service_token_outside_its_service_and_caddy_fails(smoke, monkeypatch)
     monkeypatch.setattr(smoke.subprocess, "run", inspect)
     smoke.secrets(lambda *a, **kw: smoke.subprocess.run(["docker", "compose", "-f", "x", *a], **kw))
     flagged = sorted(f.split()[0] for f in smoke.failures if f.endswith("lens's token"))
-    assert flagged == ["atlas", "curator", "forge", "frontend", "proof", "quarry"]
+    assert flagged == ["atlas", "csp-reports", "curator", "forge", "frontend", "proof", "quarry"]
 
 
 def test_a_failed_teardown_does_not_mask_the_result(smoke, capsys):
