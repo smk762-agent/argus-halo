@@ -10,12 +10,10 @@
 # Scan-root containment bounds where an upload lands, not how often it arrives,
 # so containment is not a substitute for a cap. Body size is capped separately, in the demo Caddyfile.
 #
-# /api/csp-reports (#35) is in scope for the same reason: an unauthenticated
-# write, here into the report store. Browsers batch Reporting API reports and
-# deliver them about once a minute, so real traffic stays far under the cap. The
-# rule has one counter per client for all its paths, so a client that floods
-# the sink is also held off captioning for the 10 s block -- the cost of the
-# free plan's single rule, and only to a client that is already misbehaving.
+# /api/csp-reports (#35) is an unauthenticated write into the report store, but
+# it is not on this rule. The free plan allows one rule and one counter, and a
+# client that flooded the sink used to be held off caption, scan and upload for
+# the block. The sink limits its own posts (csp_sink.py, per client, same 3/10s).
 #
 # Deliberately NOT covered: /api/curator/folders and /api/curator/thumb (a folder
 # view fires thumb once per tile, so this cap would trip on a single
@@ -37,11 +35,10 @@
 # on the read-only jobs mount before gdalwarp, so it is not the metered path.
 # The single free-plan rule stays on the caption key and the curator write.
 #
-# Known gap, tracked: this rule matches literal paths, but Caddy normalises
-# `//`, `/./` and `/../` before routing, so /api/lens//caption reaches lens as
-# /caption while matching none of the strings below. lower() closes the
-# case-folding version of this; the structural version needs Cloudflare URL
-# normalization enabled on the zone (Rules > Settings) to be closed here.
+# Caddy normalises `//`, `/./` and `/../` before routing, so a literal match on
+# /api/lens/caption misses /api/lens//caption. The clause below also matches
+# those forms, and percent-encoded slashes and dot segments, on the lens and
+# curator namespaces. The sink is absent on purpose (see above).
 #
 # Free-plan Cloudflare allows a single rate-limiting rule, and only 10 s for its
 # period and block (the provider's plan-time dry run refuses anything else).
@@ -54,8 +51,8 @@ resource "cloudflare_ruleset" "demo_ratelimit" {
 
   rules = [{
     ref         = "caption_scan_upload_ratelimit"
-    description = "Cap lens caption + curator scan/upload + CSP reports per IP (metered upstream + the unauthenticated writes)"
-    expression  = "(lower(http.request.uri.path) in {\"/api/lens/caption\" \"/api/curator/scan\" \"/api/curator/upload\" \"/api/csp-reports\"} or starts_with(lower(http.request.uri.path), \"/api/lens/caption/\") or starts_with(lower(http.request.uri.path), \"/api/curator/scan/\") or starts_with(lower(http.request.uri.path), \"/api/curator/upload/\") or starts_with(lower(http.request.uri.path), \"/api/csp-reports/\"))"
+    description = "Cap lens caption + curator scan/upload per IP, including non-canonical paths Caddy still routes"
+    expression  = "(lower(http.request.uri.path) in {\"/api/lens/caption\" \"/api/curator/scan\" \"/api/curator/upload\"} or starts_with(lower(http.request.uri.path), \"/api/lens/caption/\") or starts_with(lower(http.request.uri.path), \"/api/curator/scan/\") or starts_with(lower(http.request.uri.path), \"/api/curator/upload/\") or (lower(http.request.uri.path) matches \"^/api/(lens|curator)/\" and (http.request.uri.path contains \"//\" or lower(http.request.uri.path) contains \"/./\" or lower(http.request.uri.path) contains \"/../\" or lower(http.request.uri.path) contains \"%2f\" or lower(http.request.uri.path) contains \"%2e\")))"
     action      = "block"
     ratelimit = {
       characteristics     = ["ip.src", "cf.colo.id"]

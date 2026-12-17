@@ -49,8 +49,14 @@ Option 4. `csp_sink.py` accepts `POST` reports (`application/reports+json`, and 
 answers `204`, and keeps only per-day counts and a few samples. URLs keep only their origin and path, user agents
 keep only browser family and major version, and the access log is off. The container runs `read_only`, with
 `cap_drop: [ALL]` and `no-new-privileges`, its code mounted `:ro` and its store in a named volume. Caddy forwards
-only `POST`, with a 64 KB body cap, and `waf.tf` rate-limits the path. The counts are read with a `summary` command
-on the host, and nothing routes to them.
+only `POST`, with a 64 KB body cap. The sink limits posts per client in process, so that limit does not
+share Cloudflare's single rate-limit rule with caption, scan and upload. The counts are read with a `summary`
+command on the host, and nothing routes to them. `GET /api/csp-reports/` is refused at the edge (`405`); the
+path is a POST target for browsers, not a read API.
+
+These counts are not the go/no-go for enforcing Trusted Types (argus-studio#198). Anyone can post a report, so
+a person reviews `summary` (its samples, and `--origin`, `--min-count`, `--min-version`) before that policy is
+enforced. The sink does not flip enforcement on its own.
 
 `apply.sh` installs the script outside the swapped stack tree, as it does the Caddyfile, and restarts the
 container when the script changes.
@@ -62,11 +68,12 @@ container when the script changes.
   POST-only route), the smoke test (status codes, nothing identifying stored) and `tests/test_csp_sink.py`.
 - Bad: halo now holds application code. `CLAUDE.md` says so, and the code stays standard-library only so that it
   needs no dependency management.
-- Bad: the free plan allows one rate-limit rule, so the sink shares a counter with caption, scan and upload. A
-  client that floods the sink is also blocked from those for the 10 s block.
-- Bad: anyone can post fabricated reports. The rate limit and a cap on distinct keys per day bound the store, but
-  forged reports can still skew the counts. The `summary` filters (`--origin`, `--min-count`, `--min-version`)
-  help separate real reports from forged ones; they do not prevent forgery.
+- Bad: the free plan allows one rate-limit rule. The sink keeps its own counter so a flood of reports does not
+  spend the caption, scan and upload budget. The in-process limit is per client address as Cloudflare reports it.
+- Bad: anyone can post fabricated reports. The per-client limit and a cap on distinct keys per day bound the store,
+  but forged reports can still skew the counts. The `summary` filters (`--origin`, `--min-count`, `--min-version`)
+  help separate real reports from forged ones; they do not prevent forgery. Enforcing Trusted Types is a person's
+  decision after that review, not a threshold on these counts.
 
 ## When to revisit
 

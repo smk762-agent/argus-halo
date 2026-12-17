@@ -25,6 +25,13 @@ def test_offlimits_exact_paths_have_a_trailing_slash_twin():
     assert missing == []
 
 
+def test_lens_caps_the_caption_body():
+    # Way in: POST /api/lens/caption. The lens handle_path had no request_body max_size,
+    # so an unbounded body reached lens:8100.
+    block = re.search(r"handle_path /api/lens/\* \{(.+?)\n  \}", CADDY.read_text(), re.S)
+    assert block and re.search(r"max_size\s+\d+", block.group(1))
+
+
 def test_atlas_refusals_cover_their_sub_routes():
     # atlas's CPU routes are refused as prefixes, so a later release's /tiles/<x> cannot slip through to it.
     paths = offlimits_paths(CADDY.read_text())

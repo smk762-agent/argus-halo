@@ -79,10 +79,20 @@ run "metered_paths_are_rate_limited" {
 
   assert {
     condition = alltrue([
-      for path in ["/api/lens/caption", "/api/curator/scan", "/api/curator/upload", "/api/csp-reports"] :
+      for path in ["/api/lens/caption", "/api/curator/scan", "/api/curator/upload"] :
       strcontains(cloudflare_ruleset.demo_ratelimit.rules[0].expression, "\"${path}\"")
     ])
-    error_message = "a metered or writable path dropped out of the rate limit."
+    error_message = "a metered path dropped out of the rate limit."
+  }
+
+  assert {
+    condition     = !strcontains(cloudflare_ruleset.demo_ratelimit.rules[0].expression, "/api/csp-reports")
+    error_message = "the report sink must not share the caption/scan/upload counter."
+  }
+
+  assert {
+    condition     = strcontains(cloudflare_ruleset.demo_ratelimit.rules[0].expression, "//")
+    error_message = "doubled slashes must be in the rate-limit expression; Caddy still routes them."
   }
 
   assert {
@@ -103,6 +113,22 @@ run "admin_ip_open_to_the_world_is_rejected" {
   command = plan
   variables { admin_ip = "0.0.0.0/0" }
   expect_failures = [var.admin_ip]
+}
+
+run "admin_ip_a_slash_8_is_rejected" {
+  command = plan
+  variables { admin_ip = "10.0.0.0/8" }
+  expect_failures = [var.admin_ip]
+}
+
+run "admin_ip_a_slash_24_is_accepted" {
+  command = plan
+  variables { admin_ip = "203.0.113.0/24" }
+
+  assert {
+    condition     = toset(module.demo.ssh_sources) == toset(["203.0.113.0/24"])
+    error_message = "a /24 admin network is a specific admin range and must plan."
+  }
 }
 
 run "admin_ip_without_a_prefix_is_rejected" {

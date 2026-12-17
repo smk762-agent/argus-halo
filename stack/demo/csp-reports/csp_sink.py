@@ -36,6 +36,11 @@ SAMPLES_PER_KEY = 5
 KEEP_DAYS = 90
 FIELD_MAX = 200
 SAMPLE_MAX = 80
+READ_TIMEOUT = 5  # a stalled body must not pin a worker thread
+# The sink's own counter. Cloudflare's single rule stays on caption, scan and
+# upload, so a flood of reports cannot hold those off.
+RATE_WINDOW = 10
+RATE_MAX = 3
 
 REPORT_TYPES = ("application/reports+json", "application/csp-report", "application/json")
 EXTENSION_SCHEMES = ("chrome-extension", "moz-extension", "safari-extension", "safari-web-extension",
@@ -51,9 +56,10 @@ CREATE TABLE IF NOT EXISTS counts (
   PRIMARY KEY (day, disposition, directive, sink, blocked, document, source, browser, noise)
 );
 CREATE TABLE IF NOT EXISTS samples (
-  day TEXT NOT NULL, directive TEXT NOT NULL, sink TEXT NOT NULL, blocked TEXT NOT NULL,
+  day TEXT NOT NULL, disposition TEXT NOT NULL, directive TEXT NOT NULL, sink TEXT NOT NULL,
+  blocked TEXT NOT NULL, document TEXT NOT NULL, browser TEXT NOT NULL, noise TEXT NOT NULL,
   sample TEXT NOT NULL, location TEXT NOT NULL,
-  PRIMARY KEY (day, directive, sink, blocked, sample, location)
+  PRIMARY KEY (day, disposition, directive, sink, blocked, document, browser, noise, sample, location)
 );
 """
 
@@ -64,31 +70,57 @@ def clamp(value, limit=FIELD_MAX):
     return text[:limit]
 
 
+def _origin(parts, scheme):
+    """Host and port only. urlsplit's hostname drops userinfo; '@' left over is refused."""
+    try:
+        host = parts.hostname or ""
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        return None
+    if not host or "@" in host:
+        return None
+    path = parts.path if "@" not in parts.path else ""
+    if scheme in EXTENSION_SCHEMES:
+        return f"{scheme}://{host}"  # the extension id is the useful part, its paths are not
+    prefix = f"{scheme}://" if scheme else ""
+    return clamp(f"{prefix}{host}{port}{path}")
+
+
 def strip_url(value):
-    """Origin + path only: no userinfo, query or fragment. Keywords pass as-is."""
+    """Origin + path only: no userinfo, query or fragment. Keywords pass as-is.
+
+    A scheme counts only when it is written `scheme://`. `urlsplit` otherwise
+    treats `localhost:8080/app` and `user:pass@host` as schemes, and a
+    scheme-less `//user:secret@host/path` used to be returned with the secret
+    still in it.
+    """
     text = clamp(value, 2048).strip()
     if not text:
         return ""
     if text.lower() in KEYWORDS:
         return text.lower()
+    head = text.lower().split(":", 1)[0]
+    if "://" not in text:
+        if head in ("data", "blob", "filesystem", "about", "javascript"):
+            return head
+        legacy = text[2:] if text.startswith("//") else text
+        try:
+            parts = urllib.parse.urlsplit("//" + legacy)
+        except ValueError:
+            return "(unparsable)"
+        kept = _origin(parts, "")
+        if kept:
+            return kept
+        return clamp(text.split("?", 1)[0].split("#", 1)[0].lower(), 40)
     try:
         parts = urllib.parse.urlsplit(text)
     except ValueError:
         return "(unparsable)"
     scheme = parts.scheme.lower()
-    if not scheme:
-        # Legacy reports give a bare scheme ("data", "blob") for opaque sources.
-        return clamp(text.split("?", 1)[0].split("#", 1)[0].lower(), 40)
     if scheme in ("data", "blob", "filesystem", "about", "javascript"):
         return scheme
-    try:
-        host = parts.hostname or ""
-        port = f":{parts.port}" if parts.port else ""
-    except ValueError:
-        return "(unparsable)"
-    if scheme in EXTENSION_SCHEMES:
-        return f"{scheme}://{host}"  # the extension id is the useful part, its paths are not
-    return clamp(f"{scheme}://{host}{port}{parts.path}")
+    kept = _origin(parts, scheme)
+    return kept if kept is not None else "(unparsable)"
 
 
 def browser(user_agent):
@@ -159,8 +191,13 @@ def normalise(report, header_ua):
 
 
 def parse(body, content_type, header_ua):
+    # content_type is admitted by the handler (REPORT_TYPES). A JSON object is
+    # one report in either type; a JSON array is a batch and must not be wrapped.
+    del content_type
     data = json.loads(body)
-    if content_type == "application/csp-report" or isinstance(data, dict):
+    # A legacy application/csp-report body is one object. Wrap that object only.
+    # An array is already a batch; wrapping it again makes normalise drop every row.
+    if isinstance(data, dict):
         data = [data]
     if not isinstance(data, list):
         raise ValueError("not a report list")
@@ -174,7 +211,17 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        self._upgrade_samples()
         self.pruned = ""
+
+    def _upgrade_samples(self):
+        # Rows from before samples carried disposition and the count filters
+        # cannot be attributed, so they are dropped rather than shown on the
+        # wrong group. Counts are untouched.
+        cols = [row[1] for row in self.db.execute("PRAGMA table_info(samples)")]
+        if cols and "disposition" not in cols:
+            self.db.execute("DROP TABLE samples")
+            self.db.executescript(SCHEMA)
 
     def add(self, rows, day=None):
         day = day or time.strftime("%Y-%m-%d", time.gmtime())
@@ -210,17 +257,22 @@ class Store:
                 " ON CONFLICT DO UPDATE SET n = n + 1", key)
         if r["sample"] or r["location"]:
             (have,) = self.db.execute(
-                "SELECT count(*) FROM samples WHERE day=? AND directive=? AND sink=? AND blocked=?",
-                (day, r["directive"], r["sink"], r["blocked"])).fetchone()
+                "SELECT count(*) FROM samples WHERE day=? AND disposition=? AND directive=? AND sink=? AND blocked=?",
+                (day, r["disposition"], r["directive"], r["sink"], r["blocked"])).fetchone()
             if have < SAMPLES_PER_KEY:
-                self.db.execute("INSERT OR IGNORE INTO samples VALUES (?,?,?,?,?,?)",
-                                (day, r["directive"], r["sink"], r["blocked"], r["sample"], r["location"]))
+                self.db.execute(
+                    "INSERT OR IGNORE INTO samples VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (day, r["disposition"], r["directive"], r["sink"], r["blocked"], r["document"],
+                     r["browser"], r["noise"], r["sample"], r["location"]))
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "csp-sink"
     sys_version = ""
+    timeout = READ_TIMEOUT  # StreamRequestHandler applies this in setup(); serve() does not override it
     store = None  # set by serve()
+    hits = {}
+    hits_lock = threading.Lock()
 
     def log_message(self, *args):
         pass  # the default access log writes the client address: keep no PII
@@ -242,9 +294,32 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.reply(405)
 
+    def client_ip(self):
+        # Caddy overwrites this with Cloudflare's client address. It is a
+        # rate-limit key only: it is not stored and not logged.
+        forwarded = (self.headers.get("CF-Connecting-IP") or "").split(",")[0].strip()
+        return forwarded or self.client_address[0]
+
+    def over_rate(self):
+        now = time.monotonic()
+        ip = self.client_ip()
+        with self.hits_lock:
+            if ip not in self.hits and len(self.hits) > 4096:
+                return True
+            recent = [t for t in self.hits.get(ip, ()) if now - t < RATE_WINDOW]
+            if len(recent) >= RATE_MAX:
+                self.hits[ip] = recent
+                return True
+            recent.append(now)
+            self.hits[ip] = recent
+            return False
+
     def do_POST(self):
         if urllib.parse.urlsplit(self.path).path != "/":
             return self.reply(404)
+        if self.over_rate():
+            self.close_connection = True
+            return self.reply(429)
         if self.headers.get("Transfer-Encoding"):
             return self.reply(411)
         try:
@@ -257,7 +332,11 @@ class Handler(BaseHTTPRequestHandler):
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if ctype not in REPORT_TYPES:
             return self.reply(415)
-        body = self.rfile.read(length)
+        try:
+            body = self.rfile.read(length)
+        except (TimeoutError, OSError):
+            self.close_connection = True
+            return
         try:
             rows = parse(body, ctype, self.headers.get("User-Agent"))
         except (ValueError, RecursionError):
@@ -283,6 +362,13 @@ def serve(args):
 
 def summary(args, out=sys.stdout):
     db = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
+    try:
+        return _summary(args, out, db)
+    finally:
+        db.close()
+
+
+def _summary(args, out, db):
     since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - (args.days - 1) * 86400))
     floors = {}
     for item in args.min_version or []:
@@ -293,14 +379,23 @@ def summary(args, out=sys.stdout):
         family, _, major = name.rpartition(" ")
         return family.lower() in floors and major.isdigit() and int(major) < floors[family.lower()]
 
+    origin = (args.origin or "").rstrip("/")
+
+    def reason_for(noise, doc, ua):
+        if noise:
+            return noise
+        if origin and doc and not doc.startswith(origin + "/") and doc != origin:
+            return "foreign"
+        if old(ua):
+            return "old browser"
+        return ""
+
     rows = db.execute("SELECT day, disposition, directive, sink, blocked, document, source, browser, noise, n"
                       " FROM counts WHERE day >= ?", (since,)).fetchall()
     kept, dropped = [], {"extension": 0, "foreign": 0, "old browser": 0, "overflow": 0, "below min-count": 0}
-    origin = (args.origin or "").rstrip("/")
     for row in rows:
         day, disp, directive, sink, blocked, doc, source, ua, noise, n = row
-        reason = noise or ("foreign" if origin and doc and not doc.startswith(origin + "/") and doc != origin
-                           else "old browser" if old(ua) else "")
+        reason = reason_for(noise, doc, ua)
         if reason and not args.include_noise:
             dropped[reason] = dropped.get(reason, 0) + n
             continue
@@ -319,17 +414,28 @@ def summary(args, out=sys.stdout):
             dropped["below min-count"] += g["n"]
             del groups[key]
 
-    def samples(directive, sink, blocked):
-        return [{"sample": s, "location": loc} for s, loc in db.execute(
-            "SELECT DISTINCT sample, location FROM samples WHERE day >= ? AND directive=? AND sink=? AND blocked=?"
-            " LIMIT ?", (since, directive, sink, blocked, SAMPLES_PER_KEY))]
+    def samples(disp, directive, sink, blocked):
+        found = []
+        rows = db.execute(
+            "SELECT sample, location, document, browser, noise FROM samples"
+            " WHERE day >= ? AND disposition=? AND directive=? AND sink=? AND blocked=?",
+            (since, disp, directive, sink, blocked))
+        for sample, loc, doc, ua, noise in rows:
+            if reason_for(noise, doc, ua) and not args.include_noise:
+                continue
+            item = {"sample": sample, "location": loc}
+            if item not in found:
+                found.append(item)
+            if len(found) >= SAMPLES_PER_KEY:
+                break
+        return found
 
     result = []
     for (disp, directive, sink, blocked), g in sorted(groups.items(), key=lambda kv: -kv[1]["n"]):
         top = lambda d: sorted(d.items(), key=lambda kv: -kv[1])[:5]  # noqa: E731
         result.append({"disposition": disp, "directive": directive, "sink": sink, "blocked": blocked,
                        "count": g["n"], "days": len(g["days"]), "browsers": dict(top(g["browsers"])),
-                       "documents": dict(top(g["documents"])), "samples": samples(directive, sink, blocked)})
+                       "documents": dict(top(g["documents"])), "samples": samples(disp, directive, sink, blocked)})
     report = {"since": since, "total": sum(r["count"] for r in result),
               "filtered": {k: v for k, v in dropped.items() if v}, "violations": result}
     if args.json:

@@ -8,11 +8,11 @@ controls, in the order a request meets them, and what checks each one.
 | Cloudflare | Proxied record hides the origin; zone TLS is Full (strict) | `terraform test` |
 | Cloudflare | 15 req/min per IP on captioning, scanning and upload | `terraform test`, `check-cloud-init.sh` |
 | Hetzner firewall | demo: 80/443 open, SSH from `admin_ip`. core: SSH and Grafana from `admin_ip`, no data ports | `terraform test` |
-| Variable validation | `admin_ip` must be a CIDR of /8 or longer, so `0.0.0.0/0` fails the plan | `terraform test` |
+| Variable validation | `admin_ip` must be a CIDR of /24 or longer, so `0.0.0.0/0` and a /8 fail the plan | `terraform test` |
 | Caddy | `/admin`, writes, outbound fetches, GPU work and `DELETE` refused before any route; body caps | `check-cloud-init.sh`, smoke test |
 | Caddy | Adds each service's token to the writes it routes, after the refusals ([ADR 0011](adr/0011-caddy-holds-the-service-tokens.md)) | `check-cloud-init.sh`, smoke test |
 | Service | Each service's read-only switches and path containment | smoke test, `check-cloud-init.sh` |
-| Service | lens, curator and forge refuse a write without their token (`401`), so nothing behind the edge writes to them directly | smoke test, once a pin reports `api_token_required` |
+| Service | lens, curator and forge refuse a write without their token (`401`), so nothing behind the edge writes to them directly | smoke test when the pin reports `api_token_required`. On an older pin that field is absent, the check is skipped, and the edge refusals are the only write barrier |
 | Container | Data mounted `:ro`; only Caddy publishes a port; each service holds only its own config | `check-cloud-init.sh`, smoke test |
 | Network | Stores bind to the private interface of a second host | compose, runbook section 4 |
 
@@ -53,14 +53,16 @@ would make the probe destructive. Their edge refusal is asserted statically by
 ## Known limits
 
 - `ARGUS_CURATOR_UI_MODE=demo` is a frontend flag. It is not a boundary.
-- Cloudflare matches raw paths while Caddy normalises them first, so
-  `/api/lens//caption` is routed but not rate-limited unless URL normalisation
-  is enabled on the zone. The plan allows a single rate-limit rule.
-- `/api/csp-reports/` takes unauthenticated writes into its own store. The
-  edge rate limit and a cap on distinct keys per day bound it; a flood can
-  skew the counts but cannot grow the store without limit. That rate-limit rule
-  also covers caption and scan, so a client that floods the sink is held off
-  those for the 10 s block too.
+- Cloudflare matches raw paths while Caddy normalises them first. The rate-limit
+  expression therefore also matches `//`, dot segments and percent-encoded
+  slashes and dots on `/api/lens/` and `/api/curator/`, which is what
+  `/api/lens//caption` looks like before Caddy collapses it. The plan allows a
+  single rate-limit rule, and that rule is caption, scan and upload only.
+- `/api/csp-reports/` takes unauthenticated writes into its own store. The sink
+  limits posts per client, and a cap on distinct keys per day bounds the store;
+  a flood can skew the counts but cannot grow the store without limit. That
+  limit is not the Cloudflare rule, so flooding the sink does not hold a client
+  off caption, scan or upload.
 - `/api/curator/folders` and `/thumb` are not rate-limited: a folder view fires
   `thumb` once per tile.
 - Generated secrets are in Terraform state, which is why state lives in HCP
