@@ -179,7 +179,7 @@ services:
       - /srv/argus/dem:/data/dem:ro
 
   csp-reports:
-    # CSP / Trusted Types report sink (#35): stdlib Python on a stock image,
+    # CSP / Trusted Types report sink (#35, docs/adr/0012): stdlib Python on a stock image,
     # so the service is stack/demo/csp-reports/csp_sink.py and nothing else.
     # Keeps per-day counts and no PII; read them on the host with
     # `docker compose -p argus exec csp-reports python /app/csp_sink.py summary`

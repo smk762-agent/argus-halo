@@ -22,3 +22,4 @@ and only the old one's `status` and `superseded-by` change. An agent may draft a
 | [0009](0009-use-silo-in-place-of-minio.md) | Use Silo as the object store in place of MinIO | accepted | 2026-11-24 |
 | [0010](0010-no-octopus-deploy-while-the-stack-is-down.md) | Do not deploy through Octopus Deploy while the stack is down | accepted | 2026-11-28 |
 | [0011](0011-caddy-holds-the-service-tokens.md) | Caddy holds the service tokens and sends them on the writes it routes | proposed | 2026-12-09 |
+| [0012](0012-host-the-csp-report-sink-in-halo.md) | Run the CSP report sink as a stdlib script in `stack/demo/`, on a stock image | proposed | 2026-12-17 |
