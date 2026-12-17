@@ -142,8 +142,8 @@ def test_a_forced_re_seed_from_an_unusable_tape_keeps_the_old_seed(host, bad):
     else:
         host.pack({"MANIFEST": "core only"})
     result = host.run("demo/restore-seed.sh", SEED_FORCE="1")
-    if not bad:  # a core-only tape is no error (with the fake zstd, a broken one lists as empty too)
-        assert result.returncode == 0, result.stderr
+    if not bad:  # forced onto a core-only tape: refused, not reported as a restore
+        assert result.returncode != 0 and "refusing" in result.stderr, result.stderr
     assert host.files("quarry") == ["quarry.db"]
     assert (host.srv / "quarry/quarry.db").read_text() == "new"
 

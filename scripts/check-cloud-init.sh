@@ -253,23 +253,34 @@ if not want_admin <= admin_paths:
              f"every /api/<svc> namespace, present and future, without catching "
              f"/administrator. Found: {sorted(admin_paths)}")
 
-# Listing the paths is not refusing them. The block has to exist, answer with a
-# 4xx, and not proxy -- otherwise the matcher above is decoration.
-hm = re.search(r'handle\s+@admin\s*\{(.*?)\n\s*\}', caddyfile, re.S)
-if not hm:
-    sys.exit("error: no `handle @admin { ... }` block -- the @admin matcher denies nothing")
-if "reverse_proxy" in hm.group(1) or not re.search(r'respond\b[^\n]*\s4\d\d\b', hm.group(1)):
-    sys.exit(f"error: `handle @admin` must respond a 4xx and must not reverse_proxy, "
-             f"else admin paths are served rather than denied. Found: {hm.group(1).strip()!r}")
+# A middle `*` matches one segment, so the pair above misses an /admin nested
+# deeper (/api/lens/v1/admin). A second, regexp matcher catches it at any depth;
+# case-insensitive, since path_regexp (unlike path) is not.
+nm = re.search(r'^\s*@admin_nested\s+path_regexp\s+(?:\w+\s+)?(\S+)\s*$', caddyfile, re.M)
+want_nested = r"(?i)^/api/[^/]+/.+/admin(/.*)?$"
+if not nm or nm.group(1) != want_nested:
+    sys.exit(f"error: @admin_nested must be `path_regexp {want_nested}`, denying /admin at any "
+             f"depth below a namespace. Found: {nm.group(1) if nm else None!r}")
 
-# ...and it only fires if it comes FIRST. Caddy evaluates handle/handle_path in
-# source order and the first match wins, so a deny sitting after a route is dead
-# code: /api/lens/admin/unload would match /api/lens/* and proxy straight through.
+# Listing the paths is not refusing them. Each block has to exist, answer with a
+# 4xx, and not proxy -- otherwise the matcher above is decoration. Anchored, like
+# the matchers, so a comment cannot stand in for either.
 first_route = re.search(r'^\s*handle_path\s', caddyfile, re.M)
-if first_route and caddyfile.index("@admin") > first_route.start():
-    sys.exit("error: the @admin deny must appear BEFORE the handle_path routes -- Caddy "
-             "matches handle blocks in source order, so a deny placed after a route "
-             "never fires and every /api/<svc>/admin is proxied through")
+for name, matcher in (("admin", m), ("admin_nested", nm)):
+    hm = re.search(rf'^\s*handle\s+@{name}\s*\{{(.*?)\n\s*\}}', caddyfile, re.S | re.M)
+    if not hm:
+        sys.exit(f"error: no `handle @{name} {{ ... }}` block -- the @{name} matcher denies nothing")
+    if "reverse_proxy" in hm.group(1) or not re.search(r'respond\b[^\n]*\s4\d\d\b', hm.group(1)):
+        sys.exit(f"error: `handle @{name}` must respond a 4xx and must not reverse_proxy, "
+                 f"else admin paths are served rather than denied. Found: {hm.group(1).strip()!r}")
+    # ...and it only fires if it comes FIRST. Caddy evaluates handle/handle_path in
+    # source order and the first match wins, so a deny sitting after a route is dead
+    # code: /api/lens/admin/unload would match /api/lens/* and proxy straight through.
+    # The real matcher and block are measured, never the first mention of the name.
+    if first_route and max(matcher.start(), hm.start()) > first_route.start():
+        sys.exit(f"error: the @{name} deny must appear BEFORE the handle_path routes -- Caddy "
+                 f"matches handle blocks in source order, so a deny placed after a route "
+                 f"never fires and every /api/<svc>/admin is proxied through")
 
 # A namespace added with a bare `handle` or an inline reverse_proxy would neither
 # strip its prefix nor land in `routed`, so it would silently escape both the

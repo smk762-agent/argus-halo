@@ -73,6 +73,15 @@ case $'\n'"$members" in
   *$'\n'demo/*) has_demo=1 ;;
   *) has_demo=0 ;;
 esac
+if [ "$has_demo" = 0 ] && [ "${SEED_FORCE:-}" = 1 ]; then
+  # A forced re-seed promises the old seed is replaced. Coming up "empty" here
+  # would keep every tier's previous files and mark the restore done, so refuse
+  # instead of deleting or keeping anything: the operator picked the wrong tape.
+  rm -f tape.tar.zst
+  echo "SEED_FORCE=1 but this tape carries no demo/ subtree -- refusing: the current" >&2
+  echo "seed stays as it is and is NOT replaced. Pass a #9-aware tape (make tape)." >&2
+  exit 1
+fi
 if [ "$has_demo" = 0 ]; then
   echo "this tape carries no demo/ subtree -- tiers start empty (rebuild with a" >&2
   echo "#9-aware 'make tape' to seed them; quarry 503s until then, its :ro mount" >&2
