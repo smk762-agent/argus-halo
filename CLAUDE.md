@@ -32,7 +32,7 @@ Each rule names what fails when it is broken. **UNENFORCED** means only this fil
 | Relax a service's own gating by moving its pin (proof read-only, forge no training, curator containment, lens read-only, atlas no bakes) | `smoke`; `check` asserts the declared switches. Delete/purge routes are never called: `check` asserts their edge refusal |
 | A GPU image (`-train`, `-score`, `-gpu`) or a floating tag | `check` |
 | Drop the `/admin`, `@offlimits` or `@delete` refusals, or place them after a route | `check`; `smoke` for `/admin` and `@offlimits` |
-| Let the Caddy namespaces, `waf.tf` and the frontend's `ARGUS_*_URL` disagree | `check`; `smoke` reads the rendered page |
+| Let the Caddy namespaces, `waf.tf` and the frontend's `ARGUS_*_BROWSER_URL` disagree | `check`; `smoke` reads the rendered page |
 | Match a WAF path case-sensitively, or without its `/*` form | `check` |
 | Give a service the whole `.env`, or anything but lens the caption key | `check`; `smoke` inspects the containers |
 | Give a service token to anything but its service and Caddy, or send it on another service's route (ADR 0011) | `check`; `smoke` inspects the containers |
@@ -76,7 +76,7 @@ terraform plan         # remote, in HCP (needs `terraform login`)
 ## Conventions & gotchas
 
 - **Advancing `main` is the deploy channel.** Hosts track `stack_ref` (default `main`); `/opt/argus/argus-update` converges a host on it. A pin bump or route edit is a PR to `stack/` against `dev`, and reaches hosts once `main` is fast-forwarded (README > Branches, runbook §4b). Never open a PR against `main`.
-- **Adding a service** touches the Caddyfile namespace, the frontend's `ARGUS_*_URL`, its own `environment:` list, the checker's required switches and the smoke test.
+- **Adding a service** touches the Caddyfile namespace, the frontend's `ARGUS_*_BROWSER_URL`, its own `environment:` list, the checker's required switches and the smoke test.
 - **A new `.env` key** goes Terraform variable → the tier's `templatefile(...)` → the template's `.env` block → the service's `environment:`. A fixed setting belongs on the service alone.
 - **`/api/<service>/*` is a passthrough, not a whitelist**, so each service's gating is the public boundary.
 - **Qdrant's pin fixes the tape's snapshot minor version** (`make tape` and `restore-tape.sh` both check it).

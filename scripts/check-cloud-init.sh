@@ -21,7 +21,7 @@
 #   4. the /api/<service>/* route list agrees with waf.tf's rate-limit
 #      expression and the @admin deny exists, actually refuses, and is ordered
 #      ahead of the routes, which is the only thing making it fire,
-#   5. the frontend's ARGUS_*_URL env values agree with the routed namespaces --
+#   5. the frontend's ARGUS_*_BROWSER_URL env values agree with the routed namespaces --
 #      the third copy of that list; a stale one sends the browser to the
 #      frontend's own catch-all with no error anywhere in this repo -- and
 #   6. every pinned image tag answers a registry manifest request -- an
@@ -332,7 +332,7 @@ print(f"  routed namespaces: {sorted(routed)}")
 print(f"  rate-limited:      {sorted(limited)} (+ subtrees, lowercased)")
 PY
 
-say "checking the frontend's ARGUS_*_URL env agrees with the routes"
+say "checking the frontend's ARGUS_*_BROWSER_URL env agrees with the routes"
 python3 - "$repo/stack/demo/compose.yaml" "$caddyfile" <<'PY'
 import re, sys, yaml
 
@@ -352,13 +352,16 @@ env = compose["services"]["frontend"].get("environment") or []
 urls = {}
 for entry in env:
     key, _, value = str(entry).partition("=")
+    if re.fullmatch(r"ARGUS_[A-Z0-9]+_URL", key) and not key.endswith("_BROWSER_URL"):
+        sys.exit(f"error: frontend sets {key}; studio 0.7 reads ARGUS_<X>_BROWSER_URL, "
+                 "and ARGUS_<PEER>_URL is the server-side peer name")
     if re.fullmatch(r"ARGUS_[A-Z0-9_]+_URL", key):
         # A POST target may need the slash its route matches on
         # (ARGUS_CSP_REPORT_URL=/api/csp-reports/); the namespace is the same.
         urls[key] = value.rstrip("/")
 if not urls:
-    sys.exit("error: the frontend service sets no ARGUS_*_URL -- studio resolves "
-             "its API bases from the environment per request (argus-studio#56)")
+    sys.exit("error: the frontend service sets no ARGUS_*_BROWSER_URL -- studio resolves "
+             "its API bases from the environment per request (argus-studio#56, #300)")
 stale = {k: v for k, v in urls.items() if v not in routed}
 if stale:
     sys.exit(f"error: frontend ARGUS_*_URL values that match no routed namespace: {stale}; "
@@ -366,9 +369,9 @@ if stale:
              f"the frontend catch-all -- HTML answers, not the API.")
 missing = routed - set(urls.values())
 if missing:
-    sys.exit(f"error: routed namespaces with no frontend ARGUS_*_URL: {sorted(missing)} -- "
+    sys.exit(f"error: routed namespaces with no frontend ARGUS_*_BROWSER_URL: {sorted(missing)} -- "
              f"the frontend cannot reach a namespace it is not told about")
-print(f"  frontend ARGUS_*_URL values == routed namespaces ({len(urls)})")
+print(f"  frontend ARGUS_*_BROWSER_URL values == routed namespaces ({len(urls)})")
 PY
 
 say "checking nothing private is committed or published"
