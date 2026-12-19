@@ -42,17 +42,18 @@ services:
     # origin. Each is a path prefix on this origin, matching a Caddyfile
     # namespace; the browser requests /api/<service>/* and never needs CORS.
     #
-    # 0.6.0 reads these names. Studio dev renames them to *_BROWSER_URL, so a
-    # pin past 0.6.0 may need the rename; the smoke test reads the live page.
-    image: ghcr.io/smk762/argus-studio:0.6.0
+    # 0.7.1 reads ARGUS_<X>_BROWSER_URL. The old ARGUS_<X>_URL names are cortex's
+    # server-side peer names; a path value under those names is only a
+    # compatibility alias in studio, and must not be what this stack sets.
+    image: ghcr.io/smk762/argus-studio:0.7.1
     restart: unless-stopped
     environment:
-      - ARGUS_LENS_URL=/api/lens
-      - ARGUS_CURATOR_URL=/api/curator
-      - ARGUS_QUARRY_URL=/api/quarry
-      - ARGUS_FORGE_URL=/api/forge
-      - ARGUS_PROOF_URL=/api/proof
-      - ARGUS_ATLAS_URL=/api/atlas
+      - ARGUS_LENS_BROWSER_URL=/api/lens
+      - ARGUS_CURATOR_BROWSER_URL=/api/curator
+      - ARGUS_QUARRY_BROWSER_URL=/api/quarry
+      - ARGUS_FORGE_BROWSER_URL=/api/forge
+      - ARGUS_PROOF_BROWSER_URL=/api/proof
+      - ARGUS_ATLAS_BROWSER_URL=/api/atlas
       # Where browsers send CSP / Trusted Types reports (Reporting-Endpoints,
       # argus-studio#224). The trailing slash is the route: Caddy's
       # /api/csp-reports/* does not match the bare prefix. A studio pin from

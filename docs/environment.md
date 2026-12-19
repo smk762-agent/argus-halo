@@ -112,6 +112,6 @@ a URL did not take effect.
 
 | Variable | Purpose | Demo value |
 |---|---|---|
-| `ARGUS_LENS_URL` … `ARGUS_ATLAS_URL` | API bases, as the browser sees them | `/api/<service>` |
+| `ARGUS_LENS_BROWSER_URL` … `ARGUS_ATLAS_BROWSER_URL` | API bases, as the browser sees them | `/api/<service>` |
 | `ARGUS_CURATOR_UI_MODE` | `demo` (bundled sample) or `live` | `demo` |
 | `ARGUS_FORGE_UI_MODE`, `ARGUS_PROOF_UI_MODE` | same, per page | `live` (both services are read-only) |
