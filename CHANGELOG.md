@@ -41,6 +41,7 @@ These matter to anyone running the stack. The public stack is not running.
 
 ### Fixed
 
+- The project page's CSP no longer blocks Cloudflare Web Analytics.
 - A Caddyfile change reloads Caddy, and an apply with Caddy not running now fails.
 - The restore no longer reports a present `demo/` subtree as absent, and loads the lineage dump in one transaction.
 - A core update stops if a private address is unset, instead of writing an empty Prometheus target.
