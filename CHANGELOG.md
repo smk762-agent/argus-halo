@@ -17,7 +17,7 @@ These matter to anyone running the stack. The public stack is not running.
   tokens and Caddy adds each to its service's route. **Migrate:** `terraform apply` before `argus-update`. The new
   `.env` keys change `user_data`, so the apply **replaces the demo host** (a new IPv4 and a new Caddy
   certificate). A host that only runs `argus-update` gets the new services without their tokens.
-- **`admin_ip` must be a /24 or narrower** (it was /8). Narrow the HCP workspace variable before the next plan.
+- **`admin_ip` must be a /24 or narrower** (it was /8), or a /48 or narrower for IPv6. Narrow the HCP workspace variable before the next plan.
 - **The edge rate limit is 3 requests per 10 seconds** per IP on caption, scan and upload (it was 15 per minute).
 - **A forced re-seed (`SEED_FORCE=1`) now removes what the new tape lacks**, and is refused when the tape has no
   `demo/` subtree.
