@@ -28,19 +28,20 @@ mkdir -p /srv/argus/samples /srv/argus/quarry /srv/argus/exports \
 # argus-update swap -- the mv replaces the directory entry, not the inode.
 # Remember a content change before the write. The container bind-mounts this
 # inode, so compose up does not reload it; a later branch does, and only then.
-caddy_changed=""
+# The marker outlives a failed run: the retry finds the file already written.
+caddy_pending=/opt/argus/.caddy-reload-pending
 if ! cmp -s Caddyfile /opt/argus/Caddyfile; then
-  caddy_changed=1
+  touch "$caddy_pending"
 fi
 cat Caddyfile > /opt/argus/Caddyfile
 
 # The CSP report sink's code, installed the same way and for the same reason.
 # Its container only reads the file at start, so a change needs a restart,
 # which `compose up` does not do for a bind-mounted file (below).
-sink_changed=""
+sink_pending=/opt/argus/.csp-sink-restart-pending
 if ! cmp -s csp-reports/csp_sink.py /opt/argus/csp_sink.py; then
+  touch "$sink_pending"
   cat csp-reports/csp_sink.py > /opt/argus/csp_sink.py
-  sink_changed=1
 fi
 
 # Seed the read-only mount sources BEFORE the containers that mount them start
@@ -60,8 +61,9 @@ fi
 # in /opt/argus/stack -- an unpinned name would orphan every container and
 # named volume (caddy_data and the origin cert!) on the first in-place update.
 docker compose -p argus -f compose.yaml up -d --remove-orphans
-if [ -n "$sink_changed" ]; then
+if [ -f "$sink_pending" ]; then
   docker compose -p argus -f compose.yaml restart csp-reports
+  rm -f "$sink_pending"
 fi
 
 # A Caddyfile edit does not recreate the caddy container (the file is a bind
@@ -77,7 +79,7 @@ if ! docker compose -p argus -f compose.yaml ps caddy --status running -q 2>/dev
   echo "caddy is not running after compose up -- the Caddyfile was not reloaded" >&2
   exit 1
 fi
-if [ -n "$caddy_changed" ]; then
+if [ -f "$caddy_pending" ]; then
   reloaded=""
   for _ in 1 2 3; do
     if docker compose -p argus -f compose.yaml exec -T caddy \
@@ -91,4 +93,5 @@ if [ -n "$caddy_changed" ]; then
     echo "caddy reload FAILED -- the running config is stale; see caddy's error above" >&2
     exit 1
   }
+  rm -f "$caddy_pending"
 fi

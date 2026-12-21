@@ -15,12 +15,13 @@ def test_the_rate_limit_covers_noncanonical_metered_paths_and_not_the_sink():
     for path in ("/api/lens/caption", "/api/curator/scan", "/api/curator/upload"):
         assert path in expr
     assert "/api/csp-reports" not in expr
+    assert " matches " not in expr  # Business plan and up; this zone is Free
     assert 'contains \\"//\\"' in expr or 'contains "//"' in expr
 
 
 def test_admin_ip_rejects_a_prefix_broader_than_24():
     text = (ROOT / "variables.tf").read_text()
-    assert re.search(r"tonumber\(regex\([^)]+\)\) >= 24", text)
+    assert re.search(r"tonumber\(regex\([^)]+\)\) >= \(strcontains\(var\.admin_ip, \":\"\) \? 48 : 24\)", text)
 
 
 def test_runbook_counts_match_the_demo_compose():

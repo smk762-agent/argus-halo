@@ -39,3 +39,18 @@ def test_a_forced_reseed_from_a_core_only_tape_is_refused_not_marked_done(host):
     assert forced.returncode != 0
     assert "no demo/ subtree" in forced.stderr and "refusing" in forced.stderr
     assert not (host.srv / "tape.tar.zst").exists()
+
+
+def test_a_forced_reseed_that_fails_partway_is_finished_by_the_next_run(host):
+    host.pack({"demo/quarry/old.db": "old"})
+    assert host.run("demo/restore-seed.sh").returncode == 0
+    host.pack({"demo/quarry/new.db": "new"})
+    host.fake("chmod", "#!/usr/bin/env bash\nexit 1\n")
+    assert host.run("demo/restore-seed.sh", SEED_FORCE="1").returncode != 0
+    assert not (host.srv / ".seed-restored").exists()
+    host.fake("chmod", "#!/usr/bin/env bash\nexit 0\n")
+    retry = host.run("demo/restore-seed.sh")
+    assert retry.returncode == 0, retry.stderr
+    assert host.files("quarry") == ["new.db"]
+    assert (host.srv / ".seed-restored").is_file()
+    assert not (host.srv / ".seed-reseed-pending").exists()

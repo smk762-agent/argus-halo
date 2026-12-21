@@ -239,7 +239,7 @@ identifies a visitor. Its read side is a command on the host, never a route:
 
 ```bash
 ssh root@$(terraform output -raw demo_ipv4) \
-  "cd /opt/argus/stack && docker compose -p argus exec -T csp-reports python -I /app/csp_sink.py summary"
+  "cd /opt/argus/stack && set -a && . /opt/argus/.env && . /opt/argus/deploy.env && set +a && docker compose -p argus exec -T csp-reports python -I /app/csp_sink.py summary"
 # --days 30             window (default 14)
 # --min-count 3         drop sources seen fewer than 3 times (one-offs)
 # --min-version Chrome=120 --min-version Firefox=128   drop old browsers
