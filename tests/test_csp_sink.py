@@ -233,3 +233,17 @@ def test_noise_is_filtered_unless_asked_for(server):
     assert got["filtered"] == {"extension": 1, "foreign": 1, "old browser": 1}
     assert summarise(db, "include_noise=true")["total"] == 4
     assert summarise(db, "min_count=5")["total"] == 0
+
+
+def test_a_sample_keeps_no_query_string_or_fragment():
+    row = sink.normalise(tt_report(sample="Element innerHTML|<a href='/x?token=abc#frag'>"), "")
+    assert row["sample"] == "Element innerHTML|<a href='/x'>"
+    assert row["sink"] == "Element innerHTML"
+
+
+def test_expired_clients_do_not_fill_the_rate_table():
+    handler = sink.Handler.__new__(sink.Handler)
+    handler.hits = {f"10.0.{i // 256}.{i % 256}": [float("-inf")] for i in range(4097)}
+    handler.client_ip = lambda: "192.0.2.1"
+    assert handler.over_rate() is False
+    assert list(handler.hits) == ["192.0.2.1"]

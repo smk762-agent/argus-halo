@@ -6,9 +6,9 @@ controls, in the order a request meets them, and what checks each one.
 | Layer | Control | Checked by |
 |---|---|---|
 | Cloudflare | Proxied record hides the origin; zone TLS is Full (strict) | `terraform test` |
-| Cloudflare | 15 req/min per IP on captioning, scanning and upload | `terraform test`, `check-cloud-init.sh` |
+| Cloudflare | 3 requests per 10 s per IP on captioning, scanning and upload | `terraform test`, `check-cloud-init.sh` |
 | Hetzner firewall | demo: 80/443 open, SSH from `admin_ip`. core: SSH and Grafana from `admin_ip`, no data ports | `terraform test` |
-| Variable validation | `admin_ip` must be a CIDR of /24 or longer, so `0.0.0.0/0` and a /8 fail the plan | `terraform test` |
+| Variable validation | `admin_ip` must be a CIDR of /24 or longer (/48 for IPv6), so `0.0.0.0/0` and a /8 fail the plan | `terraform test` |
 | Caddy | `/admin`, writes, outbound fetches, GPU work and `DELETE` refused before any route; body caps | `check-cloud-init.sh`, smoke test |
 | Caddy | Adds each service's token to the writes it routes, after the refusals ([ADR 0011](adr/0011-caddy-holds-the-service-tokens.md)) | `check-cloud-init.sh`, smoke test |
 | Service | Each service's read-only switches and path containment | smoke test, `check-cloud-init.sh` |
@@ -55,8 +55,8 @@ would make the probe destructive. Their edge refusal is asserted statically by
 - `ARGUS_CURATOR_UI_MODE=demo` is a frontend flag. It is not a boundary.
 - Cloudflare matches raw paths while Caddy normalises them first. The rate-limit
   expression therefore also matches `//`, dot segments and percent-encoded
-  slashes and dots on `/api/lens/` and `/api/curator/`, which is what
-  `/api/lens//caption` looks like before Caddy collapses it. The plan allows a
+  slashes, dots and letters in any path that names lens or curator (or encodes
+  letters), such as `/api//lens/caption` before Caddy collapses it. The plan allows a
   single rate-limit rule, and that rule is caption, scan and upload only.
 - `/api/csp-reports/` takes unauthenticated writes into its own store. The sink
   limits posts per client, and a cap on distinct keys per day bounds the store;

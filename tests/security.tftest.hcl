@@ -115,6 +115,12 @@ run "admin_ip_open_to_the_world_is_rejected" {
   expect_failures = [var.admin_ip]
 }
 
+run "admin_ip_a_broad_ipv6_prefix_is_rejected" {
+  command = plan
+  variables { admin_ip = "2001:db8::/32" }
+  expect_failures = [var.admin_ip]
+}
+
 run "admin_ip_a_slash_8_is_rejected" {
   command = plan
   variables { admin_ip = "10.0.0.0/8" }

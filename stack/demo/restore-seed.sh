@@ -19,6 +19,9 @@ set -a
 set +a
 
 MARKER=/srv/argus/.seed-restored
+# Set while a forced re-seed is replacing data; a run that finds it finishes the job.
+RESEED=/srv/argus/.seed-reseed-pending
+[ -f "$RESEED" ] && SEED_FORCE=1
 
 # deploy.env carries the URL the host was born with -- useless once an R2
 # presign has expired. An operator-supplied TAPE_DUMP_URL (captured above)
@@ -95,6 +98,10 @@ if [ "$has_demo" = 0 ]; then
 fi
 rm -rf /srv/argus/tape && mkdir -p /srv/argus/tape
 tar --zstd -xf tape.tar.zst -C /srv/argus/tape demo
+if [ "${SEED_FORCE:-}" = 1 ]; then
+  touch "$RESEED"
+  rm -f "$MARKER"
+fi
 
 # Drop each tier's tree onto its mount source. Copy the CONTENTS (-a to keep
 # the layout the services expect) so the existing mount point is preserved.
@@ -131,4 +138,5 @@ mkdir -p /srv/argus/proof/reports /srv/argus/proof/exports /srv/argus/proof/runs
 
 rm -rf /srv/argus/tape tape.tar.zst
 touch "$MARKER"
+rm -f "$RESEED"
 echo "demo seed restored"

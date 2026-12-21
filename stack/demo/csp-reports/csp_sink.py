@@ -14,7 +14,8 @@ each key. Nothing else from a report or its request is stored or logged: no
 IP, no full user agent, no query string or fragment.
 
 `summary` is the read side. It is not routed: run it on the host with
-`docker compose -p argus exec csp-reports python /app/csp_sink.py summary`.
+`cd /opt/argus/stack && set -a && . /opt/argus/.env && . /opt/argus/deploy.env &&
+set +a && docker compose -p argus exec csp-reports python -I /app/csp_sink.py summary`.
 
 Stdlib only: the image is a stock pinned Python, and this file is the service.
 """
@@ -62,6 +63,9 @@ CREATE TABLE IF NOT EXISTS samples (
   PRIMARY KEY (day, disposition, directive, sink, blocked, document, browser, noise, sample, location)
 );
 """
+
+
+QUERY_OR_FRAGMENT = re.compile(r"""[?#][^\s'"<>|]+""")
 
 
 def clamp(value, limit=FIELD_MAX):
@@ -163,7 +167,8 @@ def normalise(report, header_ua):
         ua = report.get("user_agent") or header_ua
     directive = clamp(directive, 64).split(" ", 1)[0].lower()
     blocked = strip_url(blocked)
-    sample = clamp(sample, SAMPLE_MAX)
+    # A sample is page markup or script, so URLs inside it keep no query or fragment.
+    sample = clamp(QUERY_OR_FRAGMENT.sub("", clamp(sample, 4096)), SAMPLE_MAX)
     sink = ""
     if blocked == "trusted-types-sink":
         # The sample starts with the sink, e.g. "Element innerHTML|<p>...".
@@ -305,7 +310,11 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.client_ip()
         with self.hits_lock:
             if ip not in self.hits and len(self.hits) > 4096:
-                return True
+                # Forget clients whose window has passed, or the cap fills for good.
+                for old in [k for k, v in self.hits.items() if not v or now - v[-1] >= RATE_WINDOW]:
+                    del self.hits[old]
+                if len(self.hits) > 4096:
+                    return True
             recent = [t for t in self.hits.get(ip, ()) if now - t < RATE_WINDOW]
             if len(recent) >= RATE_MAX:
                 self.hits[ip] = recent

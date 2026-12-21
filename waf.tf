@@ -36,9 +36,12 @@
 # The single free-plan rule stays on the caption key and the curator write.
 #
 # Caddy normalises `//`, `/./` and `/../` before routing, so a literal match on
-# /api/lens/caption misses /api/lens//caption. The clause below also matches
-# those forms, and percent-encoded slashes and dot segments, on the lens and
-# curator namespaces. The sink is absent on purpose (see above).
+# /api/lens/caption misses /api/lens//caption. The last clause also meters any
+# non-canonical path (`//`, dot segments, encoded slashes, dots or letters) that
+# names lens or curator, or hides the name behind encoded letters: /api//lens/...
+# has no literal /api/lens/ prefix. %20 and UTF-8 escapes do not match it. It
+# uses `contains` because `matches` needs a Business plan. The sink is absent on
+# purpose (see above).
 #
 # Free-plan Cloudflare allows a single rate-limiting rule, and only 10 s for its
 # period and block (the provider's plan-time dry run refuses anything else).
@@ -52,7 +55,7 @@ resource "cloudflare_ruleset" "demo_ratelimit" {
   rules = [{
     ref         = "caption_scan_upload_ratelimit"
     description = "Cap lens caption + curator scan/upload per IP, including non-canonical paths Caddy still routes"
-    expression  = "(lower(http.request.uri.path) in {\"/api/lens/caption\" \"/api/curator/scan\" \"/api/curator/upload\"} or starts_with(lower(http.request.uri.path), \"/api/lens/caption/\") or starts_with(lower(http.request.uri.path), \"/api/curator/scan/\") or starts_with(lower(http.request.uri.path), \"/api/curator/upload/\") or (lower(http.request.uri.path) matches \"^/api/(lens|curator)/\" and (http.request.uri.path contains \"//\" or lower(http.request.uri.path) contains \"/./\" or lower(http.request.uri.path) contains \"/../\" or lower(http.request.uri.path) contains \"%2f\" or lower(http.request.uri.path) contains \"%2e\")))"
+    expression  = "(lower(http.request.uri.path) in {\"/api/lens/caption\" \"/api/curator/scan\" \"/api/curator/upload\"} or starts_with(lower(http.request.uri.path), \"/api/lens/caption/\") or starts_with(lower(http.request.uri.path), \"/api/curator/scan/\") or starts_with(lower(http.request.uri.path), \"/api/curator/upload/\") or ((lower(http.request.uri.path) contains \"//\" or lower(http.request.uri.path) contains \"/./\" or lower(http.request.uri.path) contains \"/../\" or lower(http.request.uri.path) contains \"%2f\" or lower(http.request.uri.path) contains \"%2e\" or lower(http.request.uri.path) contains \"%4\" or lower(http.request.uri.path) contains \"%5\" or lower(http.request.uri.path) contains \"%6\" or lower(http.request.uri.path) contains \"%7\") and (lower(http.request.uri.path) contains \"lens\" or lower(http.request.uri.path) contains \"curator\" or lower(http.request.uri.path) contains \"%4\" or lower(http.request.uri.path) contains \"%5\" or lower(http.request.uri.path) contains \"%6\" or lower(http.request.uri.path) contains \"%7\")))"
     action      = "block"
     ratelimit = {
       characteristics     = ["ip.src", "cf.colo.id"]
