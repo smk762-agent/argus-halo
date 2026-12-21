@@ -19,6 +19,9 @@ set -a
 set +a
 
 MARKER=/srv/argus/.seed-restored
+# Set while a forced re-seed is replacing data; a run that finds it finishes the job.
+RESEED=/srv/argus/.seed-reseed-pending
+[ -f "$RESEED" ] && SEED_FORCE=1
 
 # deploy.env carries the URL the host was born with -- useless once an R2
 # presign has expired. An operator-supplied TAPE_DUMP_URL (captured above)
@@ -26,7 +29,7 @@ MARKER=/srv/argus/.seed-restored
 #   TAPE_DUMP_URL='<fresh url>' /opt/argus/stack/restore-seed.sh
 TAPE_URL="${CLI_TAPE_URL:-${TAPE_DUMP_URL:-}}"
 
-# SEED_FORCE=1 re-seeds in place over an existing seed.
+# SEED_FORCE=1 replaces an existing seed: whatever the new tape lacks is removed.
 [ -f "$MARKER" ] && [ "${SEED_FORCE:-}" != 1 ] && { echo "demo seed already restored"; exit 0; }
 # "Empty" is degraded, not broken -- except quarry: its pool is mounted
 # :ro, so unlike the pre-0.2.3 rw mount it cannot create a store on first
@@ -64,23 +67,53 @@ esac
 
 # An older, core-only tape has no demo/ subtree: come up empty (the pre-#9
 # behaviour) rather than failing, since that tape is still valid for core.
-# List once into a variable -- `tar -tf | grep -q` can SIGPIPE tar under
-# pipefail and misreport a present subtree as absent.
+# List once into a variable and match it in the shell: `... | grep -q` lets
+# grep exit on its first match, the writer then dies of SIGPIPE, and pipefail
+# reports a present subtree as absent once the listing outgrows a pipe buffer.
+# (A here-string is no better: a large one needs a writable temp file.)
 members="$(tar --zstd -tf tape.tar.zst)" || { echo "cannot read the tape archive" >&2; exit 1; }
-if ! printf '%s\n' "$members" | grep -q '^demo/'; then
+case $'\n'"$members" in
+  *$'\n'demo/*) has_demo=1 ;;
+  *) has_demo=0 ;;
+esac
+if [ "$has_demo" = 0 ] && [ "${SEED_FORCE:-}" = 1 ]; then
+  # A forced re-seed promises the old seed is replaced. Coming up "empty" here
+  # would keep every tier's previous files and mark the restore done, so refuse
+  # instead of deleting or keeping anything: the operator picked the wrong tape.
+  rm -f tape.tar.zst
+  echo "SEED_FORCE=1 but this tape carries no demo/ subtree -- refusing: the current" >&2
+  echo "seed stays as it is and is NOT replaced. Pass a #9-aware tape (make tape)." >&2
+  exit 1
+fi
+if [ "$has_demo" = 0 ]; then
   echo "this tape carries no demo/ subtree -- tiers start empty (rebuild with a" >&2
   echo "#9-aware 'make tape' to seed them; quarry 503s until then, its :ro mount" >&2
-  echo "forbids creating a store)." >&2
+  echo "forbids creating a store). A later tape that does carry demo/ needs" >&2
+  echo "SEED_FORCE=1." >&2
   rm -f tape.tar.zst
+  # Without the marker, every argus-update downloads the archive again to
+  # learn the same fact.
+  touch "$MARKER"
   exit 0
 fi
 rm -rf /srv/argus/tape && mkdir -p /srv/argus/tape
 tar --zstd -xf tape.tar.zst -C /srv/argus/tape demo
+if [ "${SEED_FORCE:-}" = 1 ]; then
+  touch "$RESEED"
+  rm -f "$MARKER"
+fi
 
 # Drop each tier's tree onto its mount source. Copy the CONTENTS (-a to keep
 # the layout the services expect) so the existing mount point is preserved.
 seed() {  # seed <subtree> <dest>
   local sub="/srv/argus/tape/demo/$1" dest="$2"
+  # A forced re-seed must not keep the old seed's files: a stale -wal beside a
+  # new quarry DB 503s, and dropped jobs or reports would still be listed. Empty
+  # the mount source rather than remove it; running containers bind its inode.
+  # Only when forced, so data from anywhere but a seed is never deleted.
+  if [ "${SEED_FORCE:-}" = 1 ] && [ -d "$dest" ]; then
+    find "$dest" -mindepth 1 -delete
+  fi
   [ -d "$sub" ] || { echo "  (no $1 in tape; $dest left empty)"; return 0; }
   mkdir -p "$dest"
   cp -a "$sub/." "$dest/"
@@ -100,7 +133,10 @@ seed exports /srv/argus/exports
 seed proof   /srv/argus/proof
 seed atlas   /srv/argus/atlas
 seed dem     /srv/argus/dem
+# apply.sh made these before the seed ran, and a forced re-seed empties proof/.
+mkdir -p /srv/argus/proof/reports /srv/argus/proof/exports /srv/argus/proof/runs
 
 rm -rf /srv/argus/tape tape.tar.zst
 touch "$MARKER"
+rm -f "$RESEED"
 echo "demo seed restored"

@@ -13,9 +13,9 @@ jobs:
     name: fmt + validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: hashicorp/setup-terraform@v4
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.15.8"
 
@@ -39,7 +39,13 @@ jobs:
       - name: plan guard
         run: ./tests/check_plan_test.sh
 
-      - uses: terraform-linters/setup-tflint@v6
+      # The smoke script's own teardown and failure handling, with docker faked.
+      - name: smoke script unit tests
+        run: |
+          python3 -m pip install --quiet pytest -r scripts/requirements.txt
+          python3 -m pytest -q tests
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
 
       - name: tflint
         run: tflint --recursive
@@ -51,7 +57,7 @@ jobs:
       # waf.tf's rate-limit expression still agree. See scripts/check-cloud-init.sh.
       - name: cloud-init render + Caddyfile + route/waf agreement
         run: |
-          python3 -m pip install --quiet pyyaml
+          python3 -m pip install --quiet -r scripts/requirements.txt
           ./scripts/check-cloud-init.sh
 
   # Boots the demo tier from its real compose file and pins, and proves what it
@@ -60,7 +66,7 @@ jobs:
     name: demo smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The suite images unpack to about 14 GB.
       - name: free disk
@@ -68,21 +74,28 @@ jobs:
 
       - name: boot and probe
         run: |
-          python3 -m pip install --quiet pyyaml
+          python3 -m pip install --quiet -r scripts/requirements.txt
           python3 scripts/smoke-demo.py
 
   # Remote plan runs in HCP Terraform, which holds the provider tokens as
-  # workspace variables. Enable by setting the TF_API_TOKEN repository secret
-  # (a user API token from app.terraform.io); it stays skipped until then.
+  # workspace variables. The plan runs the PR's own code with that token here and
+  # those variables there, so TF_API_TOKEN must be a secret of the terraform-plan
+  # environment, behind a required reviewer, and never a repository secret
+  # (docs/runbook.md > 1). Without the token the plan is skipped. Fork and
+  # Dependabot PRs never get it, so they do not ask for a review.
   plan:
     name: plan
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    env:
-      TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+    environment: terraform-plan
     steps:
       - name: guard
         id: guard
+        env:
+          TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
         run: |
           if [ -z "$TF_API_TOKEN" ]; then
             echo "TF_API_TOKEN not set; skipping remote plan." >> "$GITHUB_STEP_SUMMARY"
@@ -92,10 +105,10 @@ jobs:
           fi
 
       - if: steps.guard.outputs.run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - if: steps.guard.outputs.run == 'true'
-        uses: hashicorp/setup-terraform@v4
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.15.8"
           cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
@@ -110,5 +123,6 @@ jobs:
           ALLOW: ${{ contains(github.event.pull_request.labels.*.name, 'replace-hosts') && '--allow-replace' || '' }}
         run: |
           # Provider errors can quote an API URL, so mask account and zone ids.
-          terraform plan -input=false -no-color 2>&1 | sed -E 's/\b[0-9a-f]{32}\b/<id>/g' | tee plan.txt
+          # Stock changes by the minute and this plan is never applied, so it only warns.
+          terraform plan -input=false -no-color -var check_stock=false 2>&1 | sed -E 's/\b[0-9a-f]{32}\b/<id>/g' | tee plan.txt
           python3 scripts/check-plan.py $ALLOW plan.txt

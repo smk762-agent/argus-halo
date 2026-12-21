@@ -3,7 +3,7 @@
 [![terraform](https://github.com/smk762/argus-halo/actions/workflows/terraform.yml/badge.svg?branch=dev)](https://github.com/smk762/argus-halo/actions/workflows/terraform.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Terraform for a public, read-only deployment of the [Argus](https://dragonhound.dev) ML-tooling suite: two Hetzner hosts split public/private, behind Cloudflare, with state in HCP Terraform. About €11 a month.
+Terraform for a public, read-only deployment of the [Argus](https://dragonhound.dev) ML-tooling suite: two Hetzner hosts split public/private, behind Cloudflare, with state in HCP Terraform. About €12 a month plus VAT.
 
 > **Project page:** [halo.dragonhound.dev](https://halo.dragonhound.dev). **Status:** the stack is not currently running. The public demos on [dragonhound.dev](https://dragonhound.dev) are static; this repository is the full-stack deployment. It is validated in CI by mocked-provider plans and by booting the demo tier from its pinned images.
 
@@ -15,6 +15,7 @@ flowchart TB
   subgraph demo[demo host: public, disposable]
     caddy[Caddy<br/>edge refusals, body caps] --> studio[argus-studio]
     caddy --> services[lens, curator, quarry<br/>forge, proof, atlas<br/>read-only]
+    caddy --> sink[csp-reports<br/>counts, no PII]
   end
 
   subgraph core[core host: no public data ports]
@@ -78,7 +79,7 @@ terraform apply
 
 ## Decisions
 
-Each is argued in [docs/decisions.md](docs/decisions.md).
+Each is a numbered record in [docs/adr/](docs/adr/README.md).
 
 - **Two hosts, for blast radius.** Everything fits on one. The split keeps a compromise of the public tier away from the database.
 - **No GPU.** GPU work ran once on local hardware and was recorded. The demo replays that output.
@@ -101,11 +102,11 @@ Each is argued in [docs/decisions.md](docs/decisions.md).
 - **Strict TLS is zone-wide.** `cloudflare_zone_setting.ssl` applies to every proxied origin in the zone. Check that each one holds a valid certificate before the first apply, or it starts returning 526.
 - **Nothing reads the core stores yet.** They are provisioned and seeded ahead of lens's lineage-replay backend ([argus-lens#45](https://github.com/smk762/argus-lens/issues/45)). Until then lens captions through a hosted endpoint.
 - **The tape is not published** ([#9](https://github.com/smk762/argus-halo/issues/9)), so a fresh deploy starts with empty galleries. `/atlas` needs a seeded job, and quarry's Sources view needs a ~45 GB archive this host does not mount.
-- **Remote `plan` in CI** is wired but skipped until a `TF_API_TOKEN` secret is set.
+- **Remote `plan` in CI** runs on PRs, except from forks and Dependabot, which get no `TF_API_TOKEN`; a reviewer approves each run (runbook §1).
 
 ## Branches
 
-`dev` is the default branch and the base for every PR. Cut feature branches from `origin/dev` and update them by merging `origin/dev`, never `main`. Never open a PR against `main`. A release fast-forwards `main` to a `dev` commit that passed CI (`git push origin origin/dev:main`); hosts track `main`, and there are no version tags.
+`dev` is the default branch and the base for every PR. Cut feature branches from `origin/dev` and update them by merging `origin/dev`, never `main`. Never open a PR against `main`. A release fast-forwards `main` to a `dev` commit that passed CI (`git push origin origin/dev:main`); hosts track `main`. Tag that commit `vX.Y.Z` to deploy the project page to production.
 
 ## License
 

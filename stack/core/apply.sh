@@ -16,6 +16,11 @@ set +a
 # Scrape targets carry host private IPs, which prometheus cannot read from its
 # environment -- render them in here. $-substitution only for the two names
 # listed, so a future ${...} in the template cannot be swallowed silently.
+# envsubst renders an unset listed name as "" (set -u does not reach it), which
+# would leave a `:9100` target and a reload prometheus rejects -- with only a
+# warning below. Refuse before anything is written.
+: "${PRIVATE_IP:?is unset or empty -- prometheus.yml would get an empty scrape target}"
+: "${DEMO_PRIVATE_IP:?is unset or empty -- prometheus.yml would get an empty scrape target}"
 envsubst '$PRIVATE_IP $DEMO_PRIVATE_IP' \
   < prometheus.yml.tpl > /opt/argus/prometheus.yml
 
@@ -37,4 +42,9 @@ docker compose -p argus -f compose.yaml up -d --remove-orphans
 docker compose -p argus -f compose.yaml kill -s SIGHUP prometheus \
   || echo "warning: could not SIGHUP prometheus -- it keeps the previous scrape config until restarted" >&2
 
+# Not tolerated, unlike the demo's restore-seed.sh: that one runs before
+# `compose up` and would block it, this one runs after. Its failure (a stale
+# tape URL, a Qdrant minor mismatch) leaves core with empty stores, so it fails
+# argus-update loudly and retries on the next run; once restored, the marker
+# makes it a no-op.
 ./restore-tape.sh

@@ -21,7 +21,7 @@
 #   4. the /api/<service>/* route list agrees with waf.tf's rate-limit
 #      expression and the @admin deny exists, actually refuses, and is ordered
 #      ahead of the routes, which is the only thing making it fire,
-#   5. the frontend's ARGUS_*_URL env values agree with the routed namespaces --
+#   5. the frontend's ARGUS_*_BROWSER_URL env values agree with the routed namespaces --
 #      the third copy of that list; a stale one sends the browser to the
 #      frontend's own catch-all with no error anywhere in this repo -- and
 #   6. every pinned image tag answers a registry manifest request -- an
@@ -72,6 +72,9 @@ output "demo" {
     lens_caption_base_url = "https://api.cerebras.ai/v1"
     lens_caption_model    = "gemma-4-31b"
     lens_caption_api_key  = "placeholder"
+    lens_api_token        = "placeholder"
+    curator_api_token     = "placeholder"
+    forge_api_token       = "placeholder"
     stack_tarball_url     = "https://codeload.github.com/smk762/argus-halo/tar.gz/main"
   })
 }
@@ -250,23 +253,34 @@ if not want_admin <= admin_paths:
              f"every /api/<svc> namespace, present and future, without catching "
              f"/administrator. Found: {sorted(admin_paths)}")
 
-# Listing the paths is not refusing them. The block has to exist, answer with a
-# 4xx, and not proxy -- otherwise the matcher above is decoration.
-hm = re.search(r'handle\s+@admin\s*\{(.*?)\n\s*\}', caddyfile, re.S)
-if not hm:
-    sys.exit("error: no `handle @admin { ... }` block -- the @admin matcher denies nothing")
-if "reverse_proxy" in hm.group(1) or not re.search(r'respond\b[^\n]*\s4\d\d\b', hm.group(1)):
-    sys.exit(f"error: `handle @admin` must respond a 4xx and must not reverse_proxy, "
-             f"else admin paths are served rather than denied. Found: {hm.group(1).strip()!r}")
+# A middle `*` matches one segment, so the pair above misses an /admin nested
+# deeper (/api/lens/v1/admin). A second, regexp matcher catches it at any depth;
+# case-insensitive, since path_regexp (unlike path) is not.
+nm = re.search(r'^\s*@admin_nested\s+path_regexp\s+(?:\w+\s+)?(\S+)\s*$', caddyfile, re.M)
+want_nested = r"(?i)^/api/[^/]+/.+/admin(/.*)?$"
+if not nm or nm.group(1) != want_nested:
+    sys.exit(f"error: @admin_nested must be `path_regexp {want_nested}`, denying /admin at any "
+             f"depth below a namespace. Found: {nm.group(1) if nm else None!r}")
 
-# ...and it only fires if it comes FIRST. Caddy evaluates handle/handle_path in
-# source order and the first match wins, so a deny sitting after a route is dead
-# code: /api/lens/admin/unload would match /api/lens/* and proxy straight through.
+# Listing the paths is not refusing them. Each block has to exist, answer with a
+# 4xx, and not proxy -- otherwise the matcher above is decoration. Anchored, like
+# the matchers, so a comment cannot stand in for either.
 first_route = re.search(r'^\s*handle_path\s', caddyfile, re.M)
-if first_route and caddyfile.index("@admin") > first_route.start():
-    sys.exit("error: the @admin deny must appear BEFORE the handle_path routes -- Caddy "
-             "matches handle blocks in source order, so a deny placed after a route "
-             "never fires and every /api/<svc>/admin is proxied through")
+for name, matcher in (("admin", m), ("admin_nested", nm)):
+    hm = re.search(rf'^\s*handle\s+@{name}\s*\{{(.*?)\n\s*\}}', caddyfile, re.S | re.M)
+    if not hm:
+        sys.exit(f"error: no `handle @{name} {{ ... }}` block -- the @{name} matcher denies nothing")
+    if "reverse_proxy" in hm.group(1) or not re.search(r'respond\b[^\n]*\s4\d\d\b', hm.group(1)):
+        sys.exit(f"error: `handle @{name}` must respond a 4xx and must not reverse_proxy, "
+                 f"else admin paths are served rather than denied. Found: {hm.group(1).strip()!r}")
+    # ...and it only fires if it comes FIRST. Caddy evaluates handle/handle_path in
+    # source order and the first match wins, so a deny sitting after a route is dead
+    # code: /api/lens/admin/unload would match /api/lens/* and proxy straight through.
+    # The real matcher and block are measured, never the first mention of the name.
+    if first_route and max(matcher.start(), hm.start()) > first_route.start():
+        sys.exit(f"error: the @{name} deny must appear BEFORE the handle_path routes -- Caddy "
+                 f"matches handle blocks in source order, so a deny placed after a route "
+                 f"never fires and every /api/<svc>/admin is proxied through")
 
 # A namespace added with a bare `handle` or an inline reverse_proxy would neither
 # strip its prefix nor land in `routed`, so it would silently escape both the
@@ -301,7 +315,7 @@ if "lower(http.request.uri.path)" not in expr:
 # has already matched -- so every rate-limited path must sit under a routed
 # namespace, or the rule guards nothing.
 orphans = sorted(p for p in limited
-                 if not any(p.startswith(ns + "/") for ns in routed))
+                 if not any(p == ns or p.startswith(ns + "/") for ns in routed))
 if orphans:
     sys.exit(f"error: waf.tf rate-limits paths under no routed namespace: {orphans}; "
              f"routed namespaces are {sorted(routed)}")
@@ -318,7 +332,7 @@ print(f"  routed namespaces: {sorted(routed)}")
 print(f"  rate-limited:      {sorted(limited)} (+ subtrees, lowercased)")
 PY
 
-say "checking the frontend's ARGUS_*_URL env agrees with the routes"
+say "checking the frontend's ARGUS_*_BROWSER_URL env agrees with the routes"
 python3 - "$repo/stack/demo/compose.yaml" "$caddyfile" <<'PY'
 import re, sys, yaml
 
@@ -338,11 +352,16 @@ env = compose["services"]["frontend"].get("environment") or []
 urls = {}
 for entry in env:
     key, _, value = str(entry).partition("=")
-    if re.fullmatch(r"ARGUS_[A-Z0-9]+_URL", key):
-        urls[key] = value
+    if re.fullmatch(r"ARGUS_[A-Z0-9]+_URL", key) and not key.endswith("_BROWSER_URL"):
+        sys.exit(f"error: frontend sets {key}; studio 0.7 reads ARGUS_<X>_BROWSER_URL, "
+                 "and ARGUS_<PEER>_URL is the server-side peer name")
+    if re.fullmatch(r"ARGUS_[A-Z0-9_]+_URL", key):
+        # A POST target may need the slash its route matches on
+        # (ARGUS_CSP_REPORT_URL=/api/csp-reports/); the namespace is the same.
+        urls[key] = value.rstrip("/")
 if not urls:
-    sys.exit("error: the frontend service sets no ARGUS_*_URL -- studio resolves "
-             "its API bases from the environment per request (argus-studio#56)")
+    sys.exit("error: the frontend service sets no ARGUS_*_BROWSER_URL -- studio resolves "
+             "its API bases from the environment per request (argus-studio#56, #300)")
 stale = {k: v for k, v in urls.items() if v not in routed}
 if stale:
     sys.exit(f"error: frontend ARGUS_*_URL values that match no routed namespace: {stale}; "
@@ -350,9 +369,9 @@ if stale:
              f"the frontend catch-all -- HTML answers, not the API.")
 missing = routed - set(urls.values())
 if missing:
-    sys.exit(f"error: routed namespaces with no frontend ARGUS_*_URL: {sorted(missing)} -- "
+    sys.exit(f"error: routed namespaces with no frontend ARGUS_*_BROWSER_URL: {sorted(missing)} -- "
              f"the frontend cannot reach a namespace it is not told about")
-print(f"  frontend ARGUS_*_URL values == routed namespaces ({len(urls)})")
+print(f"  frontend ARGUS_*_BROWSER_URL values == routed namespaces ({len(urls)})")
 PY
 
 say "checking nothing private is committed or published"
@@ -361,7 +380,7 @@ tracked="$(git -C "$repo" ls-files '*.tfvars' '*.tfstate' '*.tfstate.*' '.env')"
 # The suite's docs gate (ai-code-auditor, argus-handbook) refuses these; use
 # $(terraform output ...) or a placeholder instead.
 if grep -nE '\b(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01])|169\.254)\.[0-9]{1,3}\.[0-9]{1,3}\b|(^|[^[:alnum:]_.])(/home/[[:alnum:]]|/Users/[[:alnum:]]|/root/|/srv/|/mnt/[[:alnum:]])' \
-  "$repo/README.md" "$repo"/docs/*.md; then
+  "$repo/README.md" "$repo"/docs/*.md "$repo"/docs/adr/*.md; then
   die "private addresses or server paths in published docs (above)"
 fi
 echo "  no tfvars/state tracked; docs carry no private addresses or server paths"
@@ -422,10 +441,49 @@ holders = sorted(n for n, svc in tiers["demo"].items()
 if holders != ["lens"]:
     sys.exit(f"error: only lens may hold the caption key; held by {holders}")
 
+# Service tokens (docs/adr/0011): each service holds its own and Caddy holds
+# all three, adding the matching one only on that service's route. A token on
+# any other container is a write credential it has no use for.
+for svc, port in (("lens", 8100), ("curator", 8101), ("forge", 8103)):
+    var = f"ARGUS_{svc.upper()}_API_TOKEN"
+    holders = sorted(n for n, s in tiers["demo"].items() if var in env_of(s))
+    if holders != sorted(["caddy", svc]):
+        sys.exit(f"error: only {svc} and caddy may hold {var}; held by {holders}")
+    if env_of(tiers["demo"][svc]).get(var) != f"${{{var}}}":
+        sys.exit(f"error: {svc} must take {var} from the rendered .env")
+    route = re.search(rf"handle_path /api/{svc}/\*\s*\{{(.*?)\n  \}}", caddyfile, re.S)
+    want = f'reverse_proxy {svc}:{port} {{\n      header_up Authorization "Bearer {{env.{var}}}"'
+    if not route or want not in route.group(1):
+        sys.exit(f"error: /api/{svc}/* must proxy with `header_up Authorization \"Bearer {{env.{var}}}\"`")
+    others = re.findall(r"env\.(ARGUS_[A-Z]+_API_TOKEN)", caddyfile.replace(route.group(0), ""))
+    if var in others:
+        sys.exit(f"error: {var} is sent on a route other than /api/{svc}/*")
+
 for name, svc in tiers["demo"].items():
     rw = [v for v in svc.get("volumes") or [] if v.startswith("/srv/") and not v.endswith(":ro")]
     if rw:
         sys.exit(f"error: demo data must be mounted read-only; {name} has {rw}")
+
+# The CSP report sink (#35) is the one service whose code ships in this repo,
+# on a stock image, so its posture is declared here rather than by an image:
+# no capabilities, nothing writable but its own volume, its code read-only, and
+# no secret beyond what it needs (none). Its route forwards POST alone, so the
+# counts it holds are read on the host, never through the edge.
+sink = tiers["demo"]["csp-reports"]
+if sink.get("read_only") is not True or sink.get("cap_drop") != ["ALL"] \
+        or "no-new-privileges:true" not in (sink.get("security_opt") or []):
+    sys.exit("error: csp-reports must run read_only, with cap_drop [ALL] and no-new-privileges")
+if "/opt/argus/csp_sink.py:/app/csp_sink.py:ro" not in (sink.get("volumes") or []):
+    sys.exit("error: csp-reports must mount its code read-only from /opt/argus/csp_sink.py (apply.sh installs it)")
+if set(env_of(sink)) != {"CSP_REPORTS_ORIGIN"}:
+    sys.exit(f"error: csp-reports needs only CSP_REPORTS_ORIGIN; found {sorted(env_of(sink))}")
+route = re.search(r"handle_path /api/csp-reports/\*\s*\{(.*?)\n  \}", caddyfile, re.S)
+if not route or not re.search(r"@notpost not method POST\s+respond @notpost [^\n]*405", route.group(1)) \
+        or "max_size" not in route.group(1):
+    sys.exit("error: /api/csp-reports/* must refuse every method but POST with 405 and cap the body")
+lens_route = re.search(r"handle_path /api/lens/\*\s*\{(.*?)\n  \}", caddyfile, re.S)
+if not lens_route or "max_size" not in lens_route.group(1):
+    sys.exit("error: /api/lens/* must cap request_body; caption accepts a body and nothing else bounds its bytes")
 
 # Every service's published port set: only Caddy faces out.
 out = sorted(n for n, svc in tiers["demo"].items() if svc.get("ports"))
@@ -443,7 +501,7 @@ for name in ("offlimits", "delete"):
 m = re.search(r"^\s*@offlimits path ([^\n]+)", caddyfile, re.M)
 need = {"/api/lens/v1/*", "/api/lens/immich/*", "/api/curator/scans/purge",
         "/api/curator/scan/*/delete", "/api/atlas/purge", "/api/atlas/purge/*",
-        "/api/atlas/controls", "/api/atlas/tiles"}
+        "/api/atlas/controls", "/api/atlas/controls/*", "/api/atlas/tiles", "/api/atlas/tiles/*"}
 gone = need - set(m.group(1).split() if m else [])
 if gone:
     sys.exit(f"error: @offlimits no longer refuses {sorted(gone)}")
@@ -484,17 +542,32 @@ for p in sys.argv[1:]:
 print("\n".join(seen))
 PY
 )"
-while IFS= read -r image; do
-  [ -n "$image" ] || continue
-  # A digest pin (`name@sha256:hex`) works too: the manifest URL takes the
-  # digest as the tag.
+# Prints "name\ntag". A tag's colon sits in the last path segment (`name:tag`).
+# A colon before that is a registry port (`registry.example:5000/app`); splitting
+# on the last colon anywhere treats the port as the tag and queries the wrong repo.
+# A digest pin (`name@sha256:hex`) uses the digest as the tag.
+image_ref() {
+  local image="$1" name tag last
   if [[ "$image" == *@sha256:* ]]; then
     name="${image%@sha256:*}"
     tag="sha256:${image##*@sha256:}"
   else
-    ref="$image"; case "$ref" in *:*) ;; *) ref="$ref:latest";; esac
-    name="${ref%:*}" tag="${ref##*:}"
+    name="$image"
+    tag="latest"
+    last="${image##*/}"
+    if [[ "$last" == *:* ]]; then
+      tag="${last##*:}"
+      name="${image%:*}"
+    fi
   fi
+  printf '%s\n%s\n' "$name" "$tag"
+}
+
+while IFS= read -r image; do
+  [ -n "$image" ] || continue
+  ref="$(image_ref "$image")"
+  name="${ref%%$'\n'*}"
+  tag="${ref#*$'\n'}"
   case "$name" in
     ghcr.io/*) registry="ghcr.io"; path="${name#ghcr.io/}"
                token_url="https://ghcr.io/token?scope=repository:$path:pull" ;;

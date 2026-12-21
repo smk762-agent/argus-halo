@@ -56,6 +56,20 @@ and the `lens_caption_*` endpoint/model) has a working default; override only if
 you need to. `lens_caption_api_key` has no default — without it lens returns
 `401` on every caption (see docs/environment.md).
 
+**The CI plan's token.** The `plan` job runs a PR's own Terraform and workflow
+code with `TF_API_TOKEN`, and the remote run it starts can read every workspace
+variable, the sensitive ones included. So a person looks at the PR first:
+
+1. In GitHub, **Settings → Environments**, open `terraform-plan` (create it if
+   no PR has yet) and add a **required reviewer**.
+2. Only then add `TF_API_TOKEN` as a secret **of that environment**. As a
+   repository secret it would reach any branch that edits the workflow.
+3. Use a team token with only *Plan* on this workspace if the HCP plan offers
+   team permissions; otherwise a user token. Either way the reviewer is the real
+   control: a plan-only token does not protect the workspace variables.
+
+Until the token exists the job skips its plan and passes.
+
 ---
 
 ## 2. Pre-deploy checklist
@@ -64,7 +78,8 @@ Do not `apply` until all of these are true. Several items that used to live here
 are now enforced by code and need no human:
 
 - `server_type` — `plan` checks it against live Hetzner stock and names the
-  working alternatives (`preflight.tf`).
+  working alternatives (`preflight.tf`). CI's plans only warn (`check_stock=false`);
+  leave it on for an apply.
 - **The public surface** — `make smoke` (CI, every PR) boots the demo tier from
   its pins and proves every refusal it relies on: no live GPU work, no writes,
   curator's path containment (docs/security.md).
@@ -93,6 +108,14 @@ What's left:
 - [ ] The Cloudflare token carries **Zone Settings:Edit** (SSL mode) and **Zone WAF:Edit**
       (the rate limit) as well as DNS and R2. Without WAF, `plan` only warns
       ("failed to make http request for the dry run … 403") and `apply` fails.
+- [ ] **Know what curator's scan root will hold.** It is the demo seed's `samples`
+      tier, mounted read-only, and nothing else fills it: it holds the 34-image
+      PD/CC0 corpus only once `restore-seed.sh` has run from a tape that carries
+      `demo/samples` (§5). Without one, `live` mode opens an empty folder browser
+      ([#14](https://github.com/smk762/argus-halo/issues/14)), so keep the crowd on
+      `demo` mode until it is seeded. Before a live walkthrough, check it on the demo host:
+      `docker compose -p argus exec curator sh -c 'find "$ARGUS_CURATOR_SCAN_ROOT" -type f | wc -l'`
+      should print 34, not 0.
 - [ ] `terraform plan` output has been reviewed and matches expectations.
 
 **Public exposure — keep the crowd on `demo` mode.** The compose sets
@@ -108,7 +131,7 @@ your own walkthroughs or a tiny curated set until replay lands
 only means the *bundled frontend* doesn't call them. Anyone with curl reaches them
 either way, so the real controls are the ones in the config: a Cloudflare
 rate-limit rule (`waf.tf`) caps `/api/lens/caption`, `/api/curator/scan` and
-`/api/curator/upload` at 15 req/min per IP, Caddy caps request bodies at 32 MB,
+`/api/curator/upload` at 3 requests per 10 s per IP, Caddy caps request bodies at 32 MB,
 curator confines paths to `ARGUS_CURATOR_SCAN_ROOT`, and an empty
 `ARGUS_CURATOR_EXPORT_ROOT` makes `/export` refuse. `folders` and `thumb` are
 deliberately uncapped — a folder view fires thumb once per tile and would trip the
@@ -129,8 +152,8 @@ terraform apply         # type 'yes' at the prompt
 
 Expected resource graph on a clean apply (14 resources):
 
-The demo host now runs eight containers: `caddy`, `frontend`, `lens`, `curator`,
-`quarry`, `forge`, `proof`, `atlas` — plus `node-exporter`. Core is unchanged.
+The demo host runs 10 containers: `caddy`, `frontend`, `lens`, `curator`,
+`quarry`, `forge`, `proof`, `atlas`, `csp-reports`, `node-exporter`. Core is unchanged.
 
 - `hcloud_ssh_key.admin`
 - `hcloud_network.argus` + `hcloud_network_subnet.argus`
@@ -209,6 +232,25 @@ curl -fsS localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"' | sort | u
 
 Expect the `node` (core + demo), `postgres`, `qdrant`, and `minio` jobs all `up`.
 
+**CSP reports.** Browsers send CSP and Trusted Types violation reports to
+`/api/csp-reports/` once the studio pin reads `ARGUS_CSP_REPORT_URL`
+(argus-studio#224). The sink keeps per-day counts for 90 days and nothing that
+identifies a visitor. Its read side is a command on the host, never a route:
+
+```bash
+ssh root@$(terraform output -raw demo_ipv4) \
+  "cd /opt/argus/stack && set -a && . /opt/argus/.env && . /opt/argus/deploy.env && set +a && docker compose -p argus exec -T csp-reports python -I /app/csp_sink.py summary"
+# --days 30             window (default 14)
+# --min-count 3         drop sources seen fewer than 3 times (one-offs)
+# --min-version Chrome=120 --min-version Firefox=128   drop old browsers
+# --include-noise       keep extension and other-origin reports (dropped by default)
+# --json                machine-readable, for argus-studio#198's enforce decision
+```
+
+Each line is a disposition, directive and Trusted Types sink or blocked origin + path,
+with its count, the days it was seen, its top browsers and documents, and up to
+five samples with their `source-file:line`.
+
 ---
 
 ## 4b. Update the stack in place (pins, routes, monitoring)
@@ -270,12 +312,22 @@ Skip for an empty-store demo. To seed from a recorded pipeline run:
 3. Re-apply (which recreates core and restores on first boot), or re-run the
    restore in place. The URL is baked into the on-host script at plan time, so
    pass a fresh one explicitly rather than expecting the script to pick up the
-   workspace variable:
+   workspace variable.
+
+The presigned URL is a bearer credential for the whole tape, so keep it off
+command lines: a URL typed into the `ssh` command lands in your shell history
+and in the host's process list while the restore runs. Paste it at a silent
+prompt and send it over ssh's stdin, where only the restore's environment sees it:
 
 ```bash
-ssh root@$(terraform output -raw core_ipv4) \
-  "TAPE_DUMP_URL='<the presigned url>' /opt/argus/stack/restore-tape.sh"
+read -rs TAPE_URL   # paste the presigned url, then Enter; nothing is echoed or recorded
+printf '%s\n' "$TAPE_URL" | ssh root@$(terraform output -raw core_ipv4) \
+  'IFS= read -r TAPE_DUMP_URL && export TAPE_DUMP_URL && /opt/argus/stack/restore-tape.sh'
 ```
+
+A presign cannot be revoked on its own: it lapses within 7 days. If one leaks
+sooner, roll the R2 API token that signed it (that invalidates every URL it
+signed), then rebuild with `make tape`.
 
 `restore-tape.sh` seeds all three stores — Postgres, then Qdrant (uploads each
 `qdrant/*.snapshot`, which recreates the collection), then MinIO (mirrors
@@ -289,12 +341,19 @@ makes the trees world-readable (`a+rX` — quarry 0.2.3+ reads its `:ro` pool
 as a non-root user, uid 10001 on that release). `atlas` and `dem` are
 optional; without them `/atlas` lists no jobs. It runs before `compose up` on first
 boot and no-ops once the seed is restored; to refresh the demo
-tiers in place, re-run it with `SEED_FORCE=1` and a fresh URL:
+tiers in place, re-run it with `SEED_FORCE=1` and a fresh URL. That replaces the
+old seed, so a tier the new tape lacks ends up empty; then restart the services,
+which may still hold deleted files open:
 
 ```bash
-ssh root@$(terraform output -raw demo_ipv4) \
-  "SEED_FORCE=1 TAPE_DUMP_URL='<the presigned url>' /opt/argus/stack/restore-seed.sh"
+read -rs TAPE_URL   # as above: the url never reaches a command line
+printf '%s\n' "$TAPE_URL" | ssh root@$(terraform output -raw demo_ipv4) \
+  'IFS= read -r TAPE_DUMP_URL && export TAPE_DUMP_URL SEED_FORCE=1 &&
+   /opt/argus/stack/restore-seed.sh && docker compose -p argus restart'
 ```
+
+A tape with no `demo/` subtree is refused under `SEED_FORCE=1` and the current
+seed is left as it is: a forced re-seed needs a tape that carries the demo tiers.
 
 Re-seed through the script rather than untarring by hand: a hand-copied pool
 keeps whatever restrictive modes the tape carries, and quarry then 500s on
@@ -306,9 +365,11 @@ every read through its read-only mount.
 > a transport failure and says which in `/var/log/cloud-init-output.log`, but it
 > fails inside cloud-init where nobody is watching. **Before any planned core
 > replace** — a `random_password` rotation, a cloud-init edit, a `server_type`
-> change — re-run `make tape` and refresh the variable. For a demo you rebuild
-> often, publish the tape at a stable address instead: it's a build artifact, not
-> a secret, and nothing about it needs to be presigned.
+> change — re-run `make tape` and refresh the variable. Keep the tape presigned
+> even for a demo you rebuild often: it is a whole Postgres dump, every Qdrant
+> collection and the MinIO bucket, and a stable public address would expose all
+> of it with no expiry and no way to revoke it, resting on every table, vector and
+> blob having been classed as public by hand.
 
 **Qdrant minors are checked on both sides.** A snapshot only restores into a
 matching minor, so `make tape` refuses to build against a local Qdrant whose minor
@@ -317,7 +378,7 @@ differs from the image core restores on — it reads that minor straight from
 The builder also records `qdrant_version` in `MANIFEST`, and `restore-tape.sh`
 re-checks it against the Qdrant it actually booted, *before* touching Postgres —
 so a pin moved on only one side is caught at restore time with the stores still
-untouched, rather than half-seeded. `TAPE_QDRANT_MINOR` overrides the build-side
+untouched, rather than half-seeded. If it cannot read the live version it refuses too. `TAPE_QDRANT_MINOR` overrides the build-side
 check only; the restore-side one always runs.
 
 ---
@@ -348,8 +409,14 @@ disposable VMs. Two options:
 terraform destroy -exclude=cloudflare_r2_bucket.tape
 
 # Really delete the bucket -- empty it first (R2, like S3, refuses to delete a
-# bucket that still holds objects), then remove the lifecycle block in dns.tf:
-mc rm "r2/$(terraform output -raw tape_bucket)/tape.tar.zst"
+# bucket that still holds objects), then remove the lifecycle block in dns.tf.
+# Same R2_* block and MinIO client image as `make tape`, so nothing to install:
+docker run --rm -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY \
+  -e BUCKET="$(terraform output -raw tape_bucket)" -e MC_CONFIG_DIR=/tmp/.mc \
+  --entrypoint sh pgsty/mc:RELEASE.2026-11-12T00-00-00Z -ec '
+    mc alias set r2 "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" >/dev/null
+    mc rm --recursive --force "r2/$BUCKET"
+  '
 terraform destroy
 ```
 
@@ -401,13 +468,13 @@ workspace variable.
 | `plan`: organization not found | org name typo in `versions.tf` | match `dragonhound_argus`, re-init |
 | `plan`: `server_type … cannot be built in location …` | plan retired, or out of stock in that location | the error lists what IS available there — set `server_type` (or `location`) to one of them |
 | Demo returns 502 | a backend container is down but Caddy is up | the §4 `compose ps` invocation (and `logs`) on demo — the env prefix matters, the compose file interpolates from `.env`/`deploy.env` |
-| Demo returns 521/522, nothing listening | one image failed to pull, so `compose up` aborted the whole stack | the §4 `compose ps` invocation with `-a` on demo will be empty; confirm every image in the compose is pullable — the seven GHCR pins **and** the Docker Hub ones (`caddy:2`, `node-exporter`), whose pull failure aborts identically. `check-cloud-init.sh` asserts all of them per PR |
+| Demo returns 521/522, nothing listening | one image failed to pull, so `compose up` aborted the whole stack | the §4 `compose ps` invocation with `-a` on demo will be empty; confirm every image in the compose is pullable — the seven GHCR pins (`studio`, `lens`, `curator`, `quarry`, `forge`, `proof`, `atlas`) **and** the Docker Hub ones (`caddy`, `python`, `node-exporter`), whose pull failure aborts identically. `check-cloud-init.sh` asserts all of them per PR |
 | `413` on an upload | body exceeds the 32 MB cap in the demo Caddyfile | raise `max_size` in the `/api/curator/*` block, or split the upload |
 | `apply`: Cloudflare 403 on the zone setting | token predates `cloudflare_zone_setting`, lacks Zone Settings:Edit | add the permission to the token, update the workspace variable |
 | Redirect loop / TLS handshake errors | zone drifted off Full (strict) | re-`apply` — `cloudflare_zone_setting.ssl` puts it back |
 | Can reach a store port publicly | firewall/binding regression | check compose binds `${PRIVATE_IP}:PORT`, not `0.0.0.0` |
 | Restore didn't run | marker present or no URL | remove `.tape-restored`, set `tape_dump_url` |
-| Core rebuilt with empty stores | presigned `tape_dump_url` expired (R2 max 7d) | `make tape`, then `TAPE_DUMP_URL='<new url>' /opt/argus/stack/restore-tape.sh` on core — and set the workspace variable too, or the next rebuild repeats it. See §5 |
+| Core rebuilt with empty stores | presigned `tape_dump_url` expired (R2 max 7d) | `make tape`, then re-run the restore on core as §5 shows (the URL over ssh's stdin, not on a command line) — and set the workspace variable too, or the next rebuild repeats it. See §5 |
 | Restore says "transport failure", not expiry | network/DNS/TLS, not the URL | retry; the script already retries 3× before giving up |
 | Restore refuses on a Qdrant version mismatch | tape built against a different Qdrant minor than core runs | rebuild the tape against core's Qdrant, or move the pin in `stack/core/compose.yaml` (build-tape.sh reads its minor from there) |
 | `make tape` aborts on a version mismatch | local Qdrant minor ≠ the pinned restore minor | match your local Qdrant; snapshots don't cross minors |

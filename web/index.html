@@ -7,11 +7,20 @@
 <meta name="description" content="Terraform for a two-host, public/private deployment of the Argus suite on Hetzner and Cloudflare, with credential-free tests.">
 <meta name="color-scheme" content="light dark">
 <link rel="canonical" href="https://halo.dragonhound.dev/">
-<meta property="og:title" content="Halo · Dragonhound Labs">
-<meta property="og:description" content="Terraform for a two-host, public/private deployment of the Argus suite, with credential-free tests.">
-<meta property="og:url" content="https://halo.dragonhound.dev/">
 <meta property="og:type" content="website">
-<meta property="og:image" content="https://dragonhound.dev/og.png">
+<meta property="og:site_name" content="Dragonhound Labs">
+<meta property="og:title" content="Halo · Dragonhound Labs">
+<meta property="og:description" content="Terraform for a two-host, public/private deployment of the Argus suite on Hetzner and Cloudflare, with credential-free tests.">
+<meta property="og:url" content="https://halo.dragonhound.dev/">
+<meta property="og:image" content="https://halo.dragonhound.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Halo project page in dark mode: the title 'the Argus suite as Terraform' over the architecture, starting at Cloudflare and the public demo host">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Halo · Dragonhound Labs">
+<meta name="twitter:description" content="Terraform for a two-host, public/private deployment of the Argus suite on Hetzner and Cloudflare, with credential-free tests.">
+<meta name="twitter:image" content="https://halo.dragonhound.dev/og.png">
+<meta name="twitter:image:alt" content="The Halo project page in dark mode: the title 'the Argus suite as Terraform' over the architecture, starting at Cloudflare and the public demo host">
 <link rel="icon" href="/vendor/dh/favicons/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/vendor/dh/dh-tokens.css">
 <link rel="stylesheet" href="/style.css">
@@ -25,7 +34,7 @@
 </header>
 <main id="main" class="wrap">
   <h1>Halo: the Argus suite as Terraform</h1>
-  <p>argus-halo deploys the full Argus suite as a public, read-only stack: two Hetzner hosts split public and private, behind Cloudflare, with state in HCP Terraform. It's sized to cost about €11 a month.</p>
+  <p>argus-halo deploys the full Argus suite as a public, read-only stack: two Hetzner hosts split public and private, behind Cloudflare, with state in HCP Terraform. It's sized to cost about €12 a month plus VAT.</p>
   <p class="status">The stack isn't running at the moment. The live demos on dragonhound.dev are static sites.</p>
   <p class="cta"><a class="btn primary" href="https://github.com/smk762/argus-halo">Source on GitHub</a><a class="btn" href="https://github.com/smk762/argus-halo/blob/dev/docs/security.md">Security model</a><a class="btn" href="https://github.com/smk762/argus-halo/blob/dev/docs/runbook.md">Runbook</a></p>
 
@@ -45,7 +54,7 @@
       <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/tests/security.tftest.hcl">Tests that need no credentials</a></h3><p><code>terraform test</code> plans the whole configuration against mocked providers and asserts firewall, TLS, DNS and rate-limit properties.</p></li>
       <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/preflight.tf">Failing at plan time</a></h3><p>A postcondition checks the server type against live Hetzner stock and lists what is available, before anything is created.</p></li>
       <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/variables.tf">Refusing dangerous input</a></h3><p>An admin address of <code>0.0.0.0/0</code> doesn't pass validation.</p></li>
-      <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/docs/decisions.md">Updates without replacing hosts</a></h3><p>Changing <code>user_data</code> forces a new server, so it carries only config and a fetcher. Service versions and routes update in place.</p></li>
+      <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/docs/adr/0008-fetch-service-definitions-not-user-data.md">Updates without replacing hosts</a></h3><p>Changing <code>user_data</code> forces a new server, so it carries only config and a fetcher. Service versions and routes update in place.</p></li>
       <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/dns.tf">Guarding what can't be rebuilt cheaply</a></h3><p><code>prevent_destroy</code> on the R2 bucket makes a routine <code>terraform destroy</code> refuse.</p></li>
       <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/scripts/check-cloud-init.sh">Checks <code>validate</code> can't do</a></h3><p>Templates are rendered, then routes, rate limits, environment, image pins and read-only settings are checked against each other.</p></li>
       <li><h3><a href="https://github.com/smk762/argus-halo/blob/dev/scripts/smoke-demo.py">A proven attack surface</a></h3><p>A smoke test boots the demo tier from its real compose file and pins, then checks what it refuses: GPU work, writes, path traversal and cross-site requests.</p></li>

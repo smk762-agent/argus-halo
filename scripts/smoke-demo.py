@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot the demo tier from its real compose file and prove what it refuses.
 
-    python3 scripts/smoke-demo.py            # boot, probe, stop
+    python3 scripts/smoke-demo.py            # boot, probe, tear down
     python3 scripts/smoke-demo.py --keep     # leave it running on :18080
 
 Caddy passes each /api/<service>/* namespace through, so a service's own gating
@@ -18,13 +18,14 @@ statically instead.
 
 Needs docker (with compose) and python3 + pyyaml.
 """
+import http.client
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 from pathlib import Path
 
 import yaml
@@ -48,6 +49,11 @@ ENV = {
     "ARGUS_PROOF_EXPORTS_DIR": "/srv/argus/proof/exports",
     "ARGUS_PROOF_RUNS_DIR": "/srv/argus/proof/runs",
 }
+# Service tokens (docs/adr/0011): Caddy adds each to its service's route, so the
+# edge probes send none. Direct probes send it, as Caddy would, so that what they
+# test is the service's own switch and not the token check in front of it.
+TOKENS = {svc: f"smoke-{svc}-token" for svc in ("lens", "curator", "forge")}
+ENV.update({f"ARGUS_{svc.upper()}_API_TOKEN": tok for svc, tok in TOKENS.items()})
 failures = []
 
 
@@ -66,6 +72,7 @@ def build(work: Path) -> Path:
         if name in DIRECT:
             svc["ports"] = [f"127.0.0.1:1{DIRECT[name]}:{DIRECT[name]}"]
     services["caddy"]["ports"] = [f"127.0.0.1:{EDGE}:80"]
+    shutil.copy(REPO / "stack/demo/csp-reports/csp_sink.py", work / "csp_sink.py")  # apply.sh's install
     caddyfile = (REPO / "stack/demo/Caddyfile").read_text()
     assert "\n{$DOMAIN} {" in caddyfile
     (work / "Caddyfile").write_text(caddyfile.replace("\n{$DOMAIN} {", "\nhttp://{$DOMAIN} {"))
@@ -74,29 +81,57 @@ def build(work: Path) -> Path:
     for p in (work, *work.rglob("*")):
         p.chmod(0o755 if p.is_dir() else 0o644)
     (work / "compose.yaml").write_text(yaml.safe_dump(doc))
-    (work / "smoke.env").write_text("".join(f"{k}={v}\n" for k, v in ENV.items()))
+    env = work / "smoke.env"  # compose reads it; no container mounts it, so only we need to
+    env.touch(mode=0o600)
+    env.write_text("".join(f"{k}={v}\n" for k, v in ENV.items()))
     return work / "compose.yaml"
 
 
-def call(method, path, body=None, direct=None, origin=f"http://{HOST}"):
+def call(method, path, body=None, direct=None, origin=f"http://{HOST}", token=True, auth=None):
     base = f"http://127.0.0.1:1{DIRECT[direct]}" if direct else f"http://127.0.0.1:{EDGE}"
     headers = {"Host": HOST, "Content-Type": "application/json"}
+    if direct in TOKENS and token:
+        headers["Authorization"] = f"Bearer {TOKENS[direct]}"
+    if auth:  # what a visitor sends; at the edge Caddy must replace it
+        headers["Authorization"] = auth
     if origin:
         headers["Origin"] = origin
-    req = urllib.request.Request(
-        base + path, method=method, headers=headers,
-        data=None if method == "GET" else json.dumps(body or {}).encode())
+    return fetch(base + path, method, headers, None if method == "GET" else json.dumps(body or {}).encode())
+
+
+def fetch(url, method, headers, data):
+    # http.client speaks only HTTP, so no file:, ftp: or data: handler is
+    # reachable from here (urllib.request.urlopen would open any of them).
+    # Every probe is plain HTTP to 127.0.0.1, and a redirect is returned as-is
+    # rather than followed, so a refusal can't hide behind one.
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or not parts.hostname:
+        raise ValueError(f"refusing a non-http URL: {url!r}")
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    conn = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=30)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, r.read().decode(errors="replace"), r.headers
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode(errors="replace"), e.headers
-    except OSError as e:
+        conn.request(method, path, body=data, headers=headers)
+        r = conn.getresponse()
+        return r.status, r.read().decode(errors="replace"), r.headers
+    except (OSError, http.client.HTTPException) as e:
+        # BadStatusLine and IncompleteRead are not OSErrors. Callers expect a
+        # failed check, not a crash, when the other end speaks badly.
         return 0, str(e), {}
+    finally:
+        conn.close()
+
+
+class OneOf(tuple):
+    """Allowed alternatives. A plain tuple is one expected value."""
 
 
 def expect(label, got, want, detail=""):
-    ok = got in want if isinstance(want, tuple) else got == want
+    # A tuple is one expected value. Membership would reject a correct
+    # (1, 2) because a tuple is not an element of itself, and accept 1
+    # when the expected value was the pair. OneOf is the set of alternatives.
+    ok = got in want if isinstance(want, OneOf) else got == want
     print(f"  {'ok  ' if ok else 'FAIL'} {label}" + ("" if ok else f": got {got!r}, want {want!r} {detail[:200]}"))
     if not ok:
         failures.append(label)
@@ -143,13 +178,19 @@ def probe():
 
     print("refused at the edge")
     for path in ("/api/lens/v1/chat/completions", "/api/lens/immich/pull", "/api/lens/caption/folder",
-                 "/api/lens/caption/url", "/api/LENS/v1/chat/completions", "/api/lens//v1/chat/completions",
+                 "/api/lens/caption/folder/", "/api/lens/caption/url", "/api/lens/caption/url/",
+                 "/api/LENS/v1/chat/completions", "/api/lens//v1/chat/completions",
                  "/api/lens/x/../v1/chat/completions", "/api/lens/%761/chat/completions",
-                 "/api/quarry/archives/pd12m/fetch", "/api/forge/run",
-                 "/api/proof/run/stream", "/api/proof/score", "/api/atlas/osm", "/api/atlas/bake/stream",
-                 "/api/atlas/controls", "/api/atlas/tiles"):
+                 "/api/quarry/archives/pd12m/fetch", "/api/quarry/archives/pd12m/fetch/",
+                 "/api/forge/run", "/api/forge/run/",
+                 "/api/proof/run/stream", "/api/proof/score", "/api/proof/score/",
+                 "/api/atlas/osm", "/api/atlas/osm/", "/api/atlas/bake/stream",
+                 "/api/atlas/controls", "/api/atlas/controls/", "/api/atlas/controls/x",
+                 "/api/atlas/tiles", "/api/atlas/tiles/", "/api/atlas/tiles/x", "/api/atlas/osm/x"):
         refused("POST", path, 403, contains="not available on the public demo")
-    refused("POST", "/api/lens/admin/unload", 404, contains="admin endpoints are not exposed")
+    for path in ("/api/lens/admin/unload", "/api/curator/scan/x/admin", "/api/proof/jobs/ADMIN/x",
+                 "/api/quarry/a/b/%61dmin"):
+        refused("POST", path, 404, contains="admin endpoints are not exposed")
 
     print("refused by the service itself")
     refused("POST", "/run", 403, direct="forge")
@@ -169,9 +210,27 @@ def probe():
     expect("a scan inside the root works", code, 200, text)
     if code == 200:
         scan = json.loads(text)["scan_id"]
-        for dest in ("/tmp/out", "out", "../../tmp/out"):
+        for dest in ("/tmp/out", "out", "../../tmp/out"):  # noqa: S108 -- a dest curator must refuse, never written
             refused("POST", "/api/curator/export", 400, {"scan_id": scan, "dest": dest})
-        refused("POST", "/api/curator/export", (400, 403), {"scan_id": scan, "dest": "out", "mode": "move"})
+        refused("POST", "/api/curator/export", OneOf((400, 403)), {"scan_id": scan, "dest": "out", "mode": "move"})
+
+    print("service tokens")
+    # A write through the edge carries Caddy's token, even when the visitor sends
+    # an Authorization of their own: header_up replaces it. Anything but 401/503
+    # means the service's token check passed and the body was judged on its merits.
+    for svc, path, body in (("lens", "/caption", {}), ("curator", "/scan/folder", {"folder": "/srv/argus/samples"}),
+                            ("forge", "/config", {})):
+        # A pin from before the token release reports nothing and checks nothing.
+        required = health(svc)[1].get("api_token_required")
+        if required is None:
+            print(f"  skip {svc}: this pin predates service tokens")
+            continue
+        expect(f"{svc} requires its token", required, True)
+        code, text, _ = call("POST", path, direct=svc, token=False)
+        expect(f"POST {path} without the token -> 401 (behind the edge, {svc})", code, 401, text)
+        code, text, _ = call("POST", f"/api/{svc}{path}", body, auth="Bearer visitor-guess")
+        expect(f"POST /api/{svc}{path} with a visitor's own token passes {svc}'s token check",
+               code not in (0, 401, 503), True, f"{code} {text}")
 
     print("cross-site writes")
     for svc, path, body in (("curator", "/api/curator/scan/folder", {"folder": "/srv/argus/samples"}),
@@ -180,41 +239,127 @@ def probe():
         expect(f"{svc} refuses a foreign Origin", code, 403, text)
 
 
+CSP_BATCH = [{
+    "type": "csp-violation", "age": 10, "url": f"https://{HOST}/curator?visitor=private#frag",
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36",
+    "body": {"documentURL": f"https://{HOST}/curator?visitor=private#frag", "blockedURL": "trusted-types-sink",
+             "effectiveDirective": "require-trusted-types-for", "disposition": "report",
+             "sample": "Element innerHTML|<b>x</b>", "sourceFile": f"https://{HOST}/_next/app.js?v=private",
+             "lineNumber": 7, "columnNumber": 3},
+}, {
+    "type": "csp-violation", "age": 10, "url": f"https://{HOST}/",
+    "user_agent": "Mozilla/5.0 Firefox/115.0",
+    "body": {"documentURL": f"https://{HOST}/", "blockedURL": "chrome-extension://abcdef/inject.js?private",
+             "effectiveDirective": "script-src-elem", "disposition": "report"},
+}]
+
+
+def csp_sink(compose):
+    # The report sink (#35): POST in, 204 out, nothing echoed; every other method
+    # refused at the edge; and what it keeps holds no query string, fragment or
+    # full user agent. Its read side is a command on the host, not a route.
+    print("csp report sink")
+    url = f"http://127.0.0.1:{EDGE}/api/csp-reports/"
+    headers = {"Host": HOST, "Content-Type": "application/reports+json", "X-Forwarded-For": "203.0.113.9"}
+    body = json.dumps(CSP_BATCH).encode()
+    for _ in range(10):  # the container may still be binding
+        code, text, _ = fetch(url, "POST", headers, body)
+        if code != 502:
+            break
+        time.sleep(1)
+    expect("POST /api/csp-reports/ -> 204", code, 204, text)
+    expect("the sink echoes nothing", text, "")
+    code, text, _ = fetch(url, "GET", {"Host": HOST}, None)
+    expect("GET /api/csp-reports/ -> 405 at the edge", code, 405, text)
+    code, _, _ = fetch(url, "POST", headers, b"[" + b" " * 100_000 + b"]")
+    expect("an oversized report body -> 413", code, 413)
+    code, _, _ = fetch(url, "POST", dict(headers, **{"Content-Type": "text/plain"}), body)
+    expect("a non-report content type -> 415", code, 415)
+    out = compose("exec", "-T", "csp-reports", "python", "-I", "/app/csp_sink.py", "summary",
+                  "--json", "--include-noise", capture_output=True, text=True, check=False)
+    expect("summary runs on the host", out.returncode, 0, out.stderr)
+    if out.returncode:
+        return
+    summary = json.loads(out.stdout)
+    sinks = {v["sink"]: v for v in summary["violations"]}
+    expect("a Trusted Types sink is counted", sinks.get("Element innerHTML", {}).get("count"), 1, out.stdout)
+    expect("the browser is family and major only",
+           list(sinks.get("Element innerHTML", {}).get("browsers", {})), ["Chrome 131"], out.stdout)
+    for leak in ("private", "frag", "203.0.113.9", "537.36", "inject.js"):
+        expect(f"the store does not keep {leak!r}", leak in out.stdout, False)
+    noise = compose("exec", "-T", "csp-reports", "python", "-I", "/app/csp_sink.py", "summary", "--json",
+                    capture_output=True, text=True, check=False)
+    expect("extension reports are filtered by default",
+           json.loads(noise.stdout or "{}").get("filtered", {}).get("extension"), 1, noise.stdout)
+
+
 def secrets(compose):
     print("secrets")
-    for svc in ("frontend", "caddy", "curator", "quarry", "forge", "proof", "atlas"):
-        ids = compose("ps", "-q", svc, capture_output=True, text=True).stdout.split()
+    for svc in ("frontend", "caddy", "lens", "curator", "quarry", "forge", "proof", "atlas", "csp-reports"):
+        ps = compose("ps", "-q", svc, capture_output=True, text=True, check=False)
+        ids = ps.stdout.split() if ps.returncode == 0 else []
+        expect(f"{svc} is running", bool(ids), True, ps.stderr or "")
+        if not ids:
+            continue
         env = subprocess.run(["docker", "inspect", "-f", "{{json .Config.Env}}", *ids],
-                             capture_output=True, text=True, check=True).stdout
-        expect(f"{svc} does not hold the caption key", "smoke-caption-key" in env, False)
+                             capture_output=True, text=True, check=False)
+        expect(f"{svc} can be inspected", env.returncode, 0, env.stderr or "")
+        if env.returncode == 0:
+            if svc != "lens":
+                expect(f"{svc} does not hold the caption key", "smoke-caption-key" in env.stdout, False)
+            for owner, tok in TOKENS.items():
+                if svc not in (owner, "caddy"):
+                    expect(f"{svc} does not hold {owner}'s token", tok in env.stdout, False)
 
 
 def main():
     keep = "--keep" in sys.argv
     work = Path(tempfile.mkdtemp(prefix="halo-smoke-"))
-    file = build(work)
 
     def compose(*args, **kw):
+        kw.setdefault("check", True)
         return subprocess.run(["docker", "compose", "-p", "halo-smoke", "--env-file", str(work / "smoke.env"),
-                               "-f", str(file), *args], check=True, **kw)
+                               "-f", str(work / "compose.yaml"), *args], **kw)
 
-    compose("up", "-d", "--quiet-pull")
+    # smoke.env holds the generated settings: the work dir goes with the stack
+    # unless --keep needs both (its bind mounts point into it).
     try:
-        deadline = time.time() + 180
-        while time.time() < deadline:
-            if call("GET", "/")[0] == 200 and all(health(s)[0] == 200 for s in DIRECT):
-                break
-            time.sleep(3)
-        probe()
-        secrets(compose)
-        if failures:
-            compose("ps", "-a")
-            compose("logs", "--tail", "30")
+        build(work)
+        try:
+            # Inside the try: a half-failed `up` still leaves containers and
+            # the published port behind, and the teardown must reach them.
+            # Before `up`: an earlier --keep run leaves this project running,
+            # and `up` would reuse its containers, whose bind mounts point
+            # into that run's work dir, so this run would test old config.
+            # Checked: a stack that can't be cleared must not be reused.
+            compose("down", "-v", "--remove-orphans", "-t", "3")
+            compose("up", "-d", "--quiet-pull")
+            deadline = time.time() + 180
+            while time.time() < deadline:
+                if call("GET", "/")[0] == 200 and all(health(s)[0] == 200 for s in DIRECT):
+                    break
+                time.sleep(3)
+            probe()
+            csp_sink(compose)
+            secrets(compose)
+            if failures:
+                compose("ps", "-a")
+                compose("logs", "--tail", "30")
+        finally:
+            if keep:
+                print(f"left running on http://127.0.0.1:{EDGE} (Host: {HOST}); project halo-smoke; files in {work}")
+            else:
+                # `down -v`, not `stop`: the project name is fixed, so anything
+                # left (containers, network, caddy_data) would carry into the
+                # next run. The project is the smoke test's own; nothing else
+                # lives in it. Unchecked, so a failing teardown can't hide why
+                # the run failed.
+                down = compose("down", "-v", "--remove-orphans", "-t", "3", check=False)
+                if down.returncode:
+                    print(f"teardown failed ({down.returncode}); run: docker compose -p halo-smoke down -v")
     finally:
-        if keep:
-            print(f"left running on http://127.0.0.1:{EDGE} (Host: {HOST}); project halo-smoke")
-        else:
-            compose("stop", "-t", "3")
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
     print(f"\n{len(failures)} failure(s)" if failures else "\nall probes passed")
     return 1 if failures else 0
 

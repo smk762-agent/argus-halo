@@ -6,6 +6,9 @@ updates:
     directories: ["/stack/demo", "/stack/core"]
     target-branch: dev
     schedule: { interval: weekly }
+    # Wait a week before proposing a newly published version: a fresh release can be malicious or broken.
+    cooldown:
+      default-days: 7
     groups:
       suite: { patterns: ["ghcr.io/smk762/*"] }
     ignore:
@@ -17,7 +20,13 @@ updates:
     directory: /
     target-branch: dev
     schedule: { interval: weekly }
+    # Wait a week before proposing a newly published version: a fresh release can be malicious or broken.
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev
     schedule: { interval: weekly }
+    # Wait a week before proposing a newly published version: a fresh release can be malicious or broken.
+    cooldown:
+      default-days: 7

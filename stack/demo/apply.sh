@@ -26,7 +26,23 @@ mkdir -p /srv/argus/samples /srv/argus/quarry /srv/argus/exports \
 # prometheus.yml render does the same) is what lets the reload below actually
 # see a merged route edit. Mounting the in-tree copy would go stale on every
 # argus-update swap -- the mv replaces the directory entry, not the inode.
+# Remember a content change before the write. The container bind-mounts this
+# inode, so compose up does not reload it; a later branch does, and only then.
+# The marker outlives a failed run: the retry finds the file already written.
+caddy_pending=/opt/argus/.caddy-reload-pending
+if ! cmp -s Caddyfile /opt/argus/Caddyfile; then
+  touch "$caddy_pending"
+fi
 cat Caddyfile > /opt/argus/Caddyfile
+
+# The CSP report sink's code, installed the same way and for the same reason.
+# Its container only reads the file at start, so a change needs a restart,
+# which `compose up` does not do for a bind-mounted file (below).
+sink_pending=/opt/argus/.csp-sink-restart-pending
+if ! cmp -s csp-reports/csp_sink.py /opt/argus/csp_sink.py; then
+  touch "$sink_pending"
+  cat csp-reports/csp_sink.py > /opt/argus/csp_sink.py
+fi
 
 # Seed the read-only mount sources BEFORE the containers that mount them start
 # (#9). A no-op when tape_dump_url is unset or the tape predates the demo/
@@ -45,14 +61,25 @@ cat Caddyfile > /opt/argus/Caddyfile
 # in /opt/argus/stack -- an unpinned name would orphan every container and
 # named volume (caddy_data and the origin cert!) on the first in-place update.
 docker compose -p argus -f compose.yaml up -d --remove-orphans
+if [ -f "$sink_pending" ]; then
+  docker compose -p argus -f compose.yaml restart csp-reports
+  rm -f "$sink_pending"
+fi
 
 # A Caddyfile edit does not recreate the caddy container (the file is a bind
-# mount), so reload explicitly. Zero-downtime; a no-op when nothing changed.
+# mount), so reload explicitly when the file changed. Zero-downtime.
 # Retried: on first boot the admin socket can lag the container's `running`
 # state by a moment. A reload still failing after that is a real error -- the
 # running config would silently stay stale -- so it fails the apply, with
 # caddy's stderr kept visible instead of discarded.
-if docker compose -p argus -f compose.yaml ps caddy --status running -q 2>/dev/null | grep -q .; then
+# A caddy that is not running is also a failed apply. Skipping the reload
+# used to exit 0 while the file on disk and the process (or its absence)
+# disagreed.
+if ! docker compose -p argus -f compose.yaml ps caddy --status running -q 2>/dev/null | grep -q .; then
+  echo "caddy is not running after compose up -- the Caddyfile was not reloaded" >&2
+  exit 1
+fi
+if [ -f "$caddy_pending" ]; then
   reloaded=""
   for _ in 1 2 3; do
     if docker compose -p argus -f compose.yaml exec -T caddy \
@@ -66,4 +93,5 @@ if docker compose -p argus -f compose.yaml ps caddy --status running -q 2>/dev/n
     echo "caddy reload FAILED -- the running config is stale; see caddy's error above" >&2
     exit 1
   }
+  rm -f "$caddy_pending"
 fi

@@ -63,8 +63,8 @@ variable "admin_ip" {
   # The first condition already reports a non-CIDR, so skip it here rather than
   # emit two errors for one typo.
   validation {
-    condition     = !can(cidrhost(var.admin_ip, 0)) || try(tonumber(regex("[0-9]+$", var.admin_ip)) >= 8, false)
-    error_message = "admin_ip is too broad: give a specific address or small network (prefix /8 or longer), not 0.0.0.0/0 or ::/0 -- that would open SSH and Grafana to the entire internet."
+    condition     = !can(cidrhost(var.admin_ip, 0)) || try(tonumber(regex("[0-9]+$", var.admin_ip)) >= (strcontains(var.admin_ip, ":") ? 48 : 24), false)
+    error_message = "admin_ip is too broad: give a specific address or a network no larger than /24, not 0.0.0.0/0 or a prefix such as /8 -- that would open SSH and Grafana far past one admin network."
   }
 }
 
@@ -102,6 +102,13 @@ variable "server_type" {
   EOT
   type        = string
   default     = "cx23"
+}
+
+variable "check_stock" {
+  description = "Fail the plan when server_type is out of stock. CI turns it off, since its plans are never applied; leave it on everywhere else."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "image" {

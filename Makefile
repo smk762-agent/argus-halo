@@ -26,6 +26,7 @@ test:
 	terraform init -backend=false
 	terraform test
 	./tests/check_plan_test.sh
+	python3 -m pytest -q tests
 
 # Boot the demo tier locally from its real compose file and probe its refusals.
 smoke:

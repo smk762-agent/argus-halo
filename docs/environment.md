@@ -16,7 +16,18 @@ Grafana holds no store credential
 To add a key: declare the Terraform variable, thread it into that tier's
 `templatefile(...)`, add it to the template's `.env` block, and list it on the
 service. A changed `.env` value is a `user_data` change and replaces the host;
-a fixed setting belongs on the service instead. Where each value comes from:
+a fixed setting belongs on the service instead.
+
+Rotating any `random_password` (postgres, minio, grafana, the service tokens) is
+that kind of change. Core's Postgres, Qdrant and MinIO data and the demo's
+Caddy certificate live on the host's disk: there is no separate volume, so the
+replacement destroys them. [ADR 0008](adr/0008-fetch-service-definitions-not-user-data.md)
+keeps these secrets in `user_data` on purpose. Before a rotation, refresh
+`tape_dump_url` and let core restore from the tape; the runbook sections
+*Rotate a credential* and *Seed the tape* are the procedure. A rotation without
+a fresh tape brings core back with empty stores.
+
+Where each value comes from:
 
 - **Sensitive / operator-supplied** → a **Sensitive** HCP workspace variable.
 - **Generated** → a `random_password` resource (never printed, never committed).
@@ -49,6 +60,9 @@ a fixed setting belongs on the service instead. Where each value comes from:
 | `ARGUS_OPENAI_COMPAT_BASE_URL` | lens | `lens_caption_base_url` | `https://api.cerebras.ai/v1` | no |
 | `ARGUS_OPENAI_COMPAT_MODEL` | lens | `lens_caption_model` | `gemma-4-31b` | no |
 | `ARGUS_OPENAI_COMPAT_API_KEY` | lens | `lens_caption_api_key` (**HCP**) | `""` → **required to caption** | **yes** |
+| `ARGUS_LENS_API_TOKEN` | lens, caddy | `random_password` | generated | **yes** |
+| `ARGUS_CURATOR_API_TOKEN` | curator, caddy | `random_password` | generated | **yes** |
+| `ARGUS_FORGE_API_TOKEN` | forge, caddy | `random_password` | generated | **yes** |
 | `CORTEX_PG_URL` | *reserved* | core output | derived | **yes** |
 | `CORTEX_QDRANT_URL` | *reserved* | core output | derived | no |
 | `CORTEX_S3_ENDPOINT` | *reserved* | core output | derived | no |
@@ -68,6 +82,17 @@ is a `user_data` change, which replaces the host. They ride `argus-update`:
 | `ATLAS_ALLOW_BAKE` | atlas | empty | empty is off; `POST /bake` stays 403 |
 | `ATLAS_ALLOW_OSM` | atlas | empty | empty is off; the host is not an Overpass proxy |
 | `ATLAS_JOBS_DIR` / `ATLAS_DEM_DIR` | atlas | image defaults | mount targets; both `:ro` |
+| `ARGUS_CSP_REPORT_URL` | frontend | `/api/csp-reports/` | where browsers send CSP reports (argus-studio#224); the slash is the route |
+| `CSP_REPORTS_ORIGIN` | csp-reports | `https://${DOMAIN}` | the summary drops reports about other origins' documents |
+
+The service tokens (cortex ADR-0012) are write credentials: lens, curator and
+forge refuse every write without theirs. Caddy adds each one on its service's
+route, after the edge refusals, so the demo's captioning, scanning, upload and
+config dry-run keep working
+([ADR 0011](adr/0011-caddy-holds-the-service-tokens.md)).
+`scripts/check-cloud-init.sh` fails the build if any other container names one.
+`ARGUS_PLAIN_HTTP_KEY_HOSTS` is not set, because no cortex client here sends a
+token.
 
 `CORTEX_*` is reserved: nothing running here consumes it yet, so no container
 receives it. The core stores are provisioned and seeded ahead of lens's
@@ -87,6 +112,6 @@ a URL did not take effect.
 
 | Variable | Purpose | Demo value |
 |---|---|---|
-| `ARGUS_LENS_URL` … `ARGUS_ATLAS_URL` | API bases, as the browser sees them | `/api/<service>` |
+| `ARGUS_LENS_BROWSER_URL` … `ARGUS_ATLAS_BROWSER_URL` | API bases, as the browser sees them | `/api/<service>` |
 | `ARGUS_CURATOR_UI_MODE` | `demo` (bundled sample) or `live` | `demo` |
 | `ARGUS_FORGE_UI_MODE`, `ARGUS_PROOF_UI_MODE` | same, per page | `live` (both services are read-only) |

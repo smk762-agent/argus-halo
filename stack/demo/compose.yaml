@@ -22,6 +22,12 @@ services:
     environment:
       # Resolves the {$DOMAIN} site address in the Caddyfile.
       - DOMAIN=${DOMAIN}
+      # The service tokens (docs/adr/0011). The Caddyfile adds each one to
+      # the requests it routes to that service, after the edge refusals, so
+      # the edge is the only way a write reaches lens, curator or forge.
+      - ARGUS_LENS_API_TOKEN=${ARGUS_LENS_API_TOKEN}
+      - ARGUS_CURATOR_API_TOKEN=${ARGUS_CURATOR_API_TOKEN}
+      - ARGUS_FORGE_API_TOKEN=${ARGUS_FORGE_API_TOKEN}
     volumes:
       # The FIXED path apply.sh installs (truncate-in-place), not the in-tree
       # copy: argus-update swaps the stack tree by mv, and a bind mount pins
@@ -36,17 +42,23 @@ services:
     # origin. Each is a path prefix on this origin, matching a Caddyfile
     # namespace; the browser requests /api/<service>/* and never needs CORS.
     #
-    # 0.6.0 reads these names. Studio dev renames them to *_BROWSER_URL, so a
-    # pin past 0.6.0 may need the rename; the smoke test reads the live page.
-    image: ghcr.io/smk762/argus-studio:0.6.0
+    # 0.7.1 reads ARGUS_<X>_BROWSER_URL. The old ARGUS_<X>_URL names are cortex's
+    # server-side peer names; a path value under those names is only a
+    # compatibility alias in studio, and must not be what this stack sets.
+    image: ghcr.io/smk762/argus-studio:0.7.1
     restart: unless-stopped
     environment:
-      - ARGUS_LENS_URL=/api/lens
-      - ARGUS_CURATOR_URL=/api/curator
-      - ARGUS_QUARRY_URL=/api/quarry
-      - ARGUS_FORGE_URL=/api/forge
-      - ARGUS_PROOF_URL=/api/proof
-      - ARGUS_ATLAS_URL=/api/atlas
+      - ARGUS_LENS_BROWSER_URL=/api/lens
+      - ARGUS_CURATOR_BROWSER_URL=/api/curator
+      - ARGUS_QUARRY_BROWSER_URL=/api/quarry
+      - ARGUS_FORGE_BROWSER_URL=/api/forge
+      - ARGUS_PROOF_BROWSER_URL=/api/proof
+      - ARGUS_ATLAS_BROWSER_URL=/api/atlas
+      # Where browsers send CSP / Trusted Types reports (Reporting-Endpoints,
+      # argus-studio#224). The trailing slash is the route: Caddy's
+      # /api/csp-reports/* does not match the bare prefix. A studio pin from
+      # before #224 ignores it and reports nowhere.
+      - ARGUS_CSP_REPORT_URL=/api/csp-reports/
       # A UI flag, not a boundary (docs/security.md): the API surface is
       # identical either way, and anyone with curl bypasses it.
       - ARGUS_CURATOR_UI_MODE=demo
@@ -69,7 +81,7 @@ services:
   lens:
     # Captions through an OpenAI-compatible endpoint; there is no GPU here.
     # The server binds loopback unless told otherwise, hence --host.
-    image: ghcr.io/smk762/argus-lens:0.15.0
+    image: ghcr.io/smk762/argus-lens:0.19.1
     restart: unless-stopped
     environment:
       - ARGUS_BACKEND=${ARGUS_BACKEND}
@@ -85,12 +97,15 @@ services:
       - LENS_READ_ONLY=1
       - LENS_URL_FETCH=off
       - LENS_TRUSTED_HOSTS=${DOMAIN}
+      # Every POST needs it (lens 0.19.0+; 401 without it, 503 if unset);
+      # Caddy sends it (docs/adr/0011).
+      - ARGUS_LENS_API_TOKEN=${ARGUS_LENS_API_TOKEN}
     command: ["argus-lens", "serve", "--host", "0.0.0.0", "--port", "8100"]
 
   curator:
     # CPU image. The scan root arms path containment; the empty export root
     # makes /export refuse; move and delete stay at their off defaults.
-    image: ghcr.io/smk762/argus-curator:0.24.0
+    image: ghcr.io/smk762/argus-curator:0.27.0
     restart: unless-stopped
     environment:
       - ARGUS_CURATOR_SCAN_ROOT=${ARGUS_CURATOR_SCAN_ROOT}
@@ -98,6 +113,7 @@ services:
       - CURATOR_TRUSTED_HOSTS=${DOMAIN}
       - CURATOR_ALLOW_MOVE=0
       - CURATOR_ALLOW_DELETE=0
+      - ARGUS_CURATOR_API_TOKEN=${ARGUS_CURATOR_API_TOKEN}
     command: ["argus-curator", "serve", "--host", "0.0.0.0", "--port", "8101"]
     volumes:
       - /srv/argus/samples:${ARGUS_CURATOR_SCAN_ROOT}:ro
@@ -123,19 +139,28 @@ services:
     environment:
       - ARGUS_FORGE_EXPORT_ROOT=${ARGUS_FORGE_EXPORT_ROOT}
       - ARGUS_FORGE_READONLY=1
+      - ARGUS_FORGE_API_TOKEN=${ARGUS_FORGE_API_TOKEN}
+    # The image's own command plus an explicit --host: the suite now binds
+    # loopback unless told otherwise (cortex DEFAULT_BIND), and Caddy reaches
+    # forge across the compose network. No --cors: the studio frontend calls
+    # forge same-origin through /api/forge, and the read API needs no token.
+    command: ["argus-forge", "serve", "--host", "0.0.0.0", "--port", "8103"]
     volumes:
       - /srv/argus/exports:${ARGUS_FORGE_EXPORT_ROOT}:ro
 
   proof:
     # Evaluation replay. Read-only is NOT this image's default, so the flag is
     # load-bearing. Never the -score image: torch does not fit this host (#10).
-    image: ghcr.io/smk762/argus-proof:0.8.0
+    image: ghcr.io/smk762/argus-proof:0.9.0
     restart: unless-stopped
     environment:
       - ARGUS_PROOF_READ_ONLY=1
-      - ARGUS_PROOF_REPORTS_DIR=${ARGUS_PROOF_REPORTS_DIR}
-      - ARGUS_PROOF_EXPORTS_DIR=${ARGUS_PROOF_EXPORTS_DIR}
-      - ARGUS_PROOF_RUNS_DIR=${ARGUS_PROOF_RUNS_DIR}
+      # Same variable as the mount below. Separate ARGUS_PROOF_*_DIR values
+      # could point at directories nothing mounts, and the container would
+      # still start.
+      - ARGUS_PROOF_REPORTS_DIR=${PROOF_HOME}/reports
+      - ARGUS_PROOF_EXPORTS_DIR=${PROOF_HOME}/exports
+      - ARGUS_PROOF_RUNS_DIR=${PROOF_HOME}/runs
     volumes:
       - /srv/argus/proof:${PROOF_HOME}:ro
 
@@ -154,9 +179,39 @@ services:
       - /srv/argus/atlas:/data/out/atlas:ro
       - /srv/argus/dem:/data/dem:ro
 
-  # Host metrics for the demo tier. Listens on :9100 across interfaces but
-  # the public interface is default-deny inbound (no firewall rule opens
-  # 9100), so only core's Prometheus reaches it over the private network.
+  csp-reports:
+    # CSP / Trusted Types report sink (#35, docs/adr/0012): stdlib Python on a stock image,
+    # so the service is stack/demo/csp-reports/csp_sink.py and nothing else.
+    # Keeps per-day counts and no PII; read them on the host with
+    # `docker compose -p argus exec csp-reports python /app/csp_sink.py summary`
+    # (runbook). apply.sh installs the script at a fixed path, for the same
+    # inode reason as the Caddyfile, and restarts this container when it changes.
+    # Root inside the container only to own its named volume: no capabilities,
+    # a read-only root filesystem, no privilege gain.
+    image: python:3.13.18-alpine3.25
+    restart: unless-stopped
+    environment:
+      # summary's --origin default: reports about other sites' documents are
+      # filtered out as noise.
+      - CSP_REPORTS_ORIGIN=https://${DOMAIN}
+    command: ["python", "-I", "/app/csp_sink.py", "serve", "--host", "0.0.0.0", "--port", "8106",
+              "--db", "/data/csp-reports.sqlite3"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 64
+    volumes:
+      - /opt/argus/csp_sink.py:/app/csp_sink.py:ro
+      - csp_reports:/data
+
+  # Host metrics for the demo tier. network_mode: host ignores Docker's
+  # port publishing, so the listen address is the only thing that keeps
+  # :9100 off the public interface. It is local.demo_private_ip (main.tf),
+  # which is also the address core's Prometheus scrapes. This tier's
+  # rendered env has no PRIVATE_IP: that file is user_data, and adding a
+  # key there replaces the host. pid: host stays, because the scrape wants
+  # process metrics; the private bind is what limits who can read them.
   node-exporter:
     # Pinned like the stores: a container recreate should not silently
     # change the thing reporting on the host.
@@ -166,8 +221,9 @@ services:
     pid: host
     command:
       - "--path.rootfs=/host"
-      - "--web.listen-address=:9100"
+      - "--web.listen-address=10.0.1.20:9100"
     volumes: ["/:/host:ro,rslave"]
 
 volumes:
   caddy_data:
+  csp_reports:

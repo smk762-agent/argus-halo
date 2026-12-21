@@ -28,6 +28,9 @@ resource "hcloud_server" "demo" {
     lens_caption_base_url = var.lens_caption_base_url
     lens_caption_model    = var.lens_caption_model
     lens_caption_api_key  = var.lens_caption_api_key
+    lens_api_token        = var.lens_api_token
+    curator_api_token     = var.curator_api_token
+    forge_api_token       = var.forge_api_token
     stack_tarball_url     = var.stack_tarball_url
   })
 

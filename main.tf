@@ -47,6 +47,16 @@ resource "random_password" "grafana" {
   special = false
 }
 
+# Service tokens (cortex ADR-0012, ADR 0011 here). lens, curator and forge
+# refuse every write without their own bearer token; Caddy holds all three and
+# adds the right one to the writes it routes, so a write reaches a service only
+# through the edge's refusals. Each service holds only its own.
+resource "random_password" "service_token" {
+  for_each = toset(["lens", "curator", "forge"])
+  length   = 40
+  special  = false
+}
+
 module "core" {
   source = "./modules/core"
 
@@ -106,6 +116,10 @@ module "demo" {
   lens_caption_api_key  = var.lens_caption_api_key
   lens_caption_base_url = var.lens_caption_base_url
   lens_caption_model    = var.lens_caption_model
+
+  lens_api_token    = random_password.service_token["lens"].result
+  curator_api_token = random_password.service_token["curator"].result
+  forge_api_token   = random_password.service_token["forge"].result
 
   depends_on = [hcloud_network_subnet.argus, data.hcloud_location.target]
 }

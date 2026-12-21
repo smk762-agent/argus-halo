@@ -8,8 +8,11 @@
 # service lists only the keys it needs: Grafana, the one admin-reachable UI,
 # must not hold the store credentials (#15).
 #
-# Every published port binds to ${PRIVATE_IP} -- the private interface.
-# Nothing here is reachable from the internet even if the firewall is wrong.
+# Every published port binds to ${PRIVATE_IP} -- the private interface -- so
+# no store is reachable from the internet even if the firewall is wrong. The
+# one exception is Grafana, which admin_ip reaches on the public address: only
+# the Hetzner firewall (tests/security.tftest.hcl) limits it, and it holds no
+# store credentials (#15). check-cloud-init.sh refuses any other exception.
 
 # Pin the project name declaratively too (apply.sh also passes -p argus): an
 # ad-hoc invocation from /opt/argus/stack would otherwise derive the project
@@ -28,7 +31,9 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
     volumes: ["/opt/argus/data/postgres:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U argus"]
+      # $$: the container's own POSTGRES_USER at check time, so a renamed role
+      # is the one probed.
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\""]
       interval: 10s
       retries: 5
 
@@ -68,6 +73,9 @@ services:
   # Bumping any of these is now `edit + merge + argus-update`, and the named
   # volumes survive it -- the pin protects the volume AND the patch no longer
   # destroys it (#18).
+  # Host networking, so the listen address is the bind. PRIVATE_IP is the
+  # address Prometheus scrapes; :9100 would also listen on any other
+  # interface this host has.
   node-exporter:
     image: prom/node-exporter:v1.13.1
     restart: unless-stopped
@@ -75,7 +83,7 @@ services:
     pid: host
     command:
       - "--path.rootfs=/host"
-      - "--web.listen-address=:9100"
+      - "--web.listen-address=${PRIVATE_IP}:9100"
     volumes: ["/:/host:ro,rslave"]
 
   postgres-exporter:
@@ -97,12 +105,14 @@ services:
       - prometheus_data:/prometheus
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.4.0
     restart: unless-stopped
-    # Host port is a compose-level value; the in-container port comes from
-    # GF_SERVER_HTTP_PORT in .env (deploy.env carries the same number as
-    # GRAFANA_PORT for this line).
-    ports: ["${GRAFANA_PORT}:${GRAFANA_PORT}"]
+    # Public on purpose (see the header): admin_ip reaches it through the
+    # firewall. Host port is GRAFANA_PORT (deploy.env, the number the firewall
+    # opens); the container side is GF_SERVER_HTTP_PORT, the variable Grafana
+    # itself listens on, so the mapping always lands on the live listener.
+    # Both are rendered from var.grafana_port.
+    ports: ["${GRAFANA_PORT}:${GF_SERVER_HTTP_PORT}"]
     environment:
       - GF_SERVER_HTTP_PORT=${GF_SERVER_HTTP_PORT}
       - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD}
