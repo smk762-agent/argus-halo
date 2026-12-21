@@ -106,7 +106,7 @@ Each is a numbered record in [docs/adr/](docs/adr/README.md).
 
 ## Branches
 
-`dev` is the default branch and the base for every PR. Cut feature branches from `origin/dev` and update them by merging `origin/dev`, never `main`. Never open a PR against `main`. A release fast-forwards `main` to a `dev` commit that passed CI (`git push origin origin/dev:main`); hosts track `main`, and there are no version tags.
+`dev` is the default branch and the base for every PR. Cut feature branches from `origin/dev` and update them by merging `origin/dev`, never `main`. Never open a PR against `main`. A release fast-forwards `main` to a `dev` commit that passed CI (`git push origin origin/dev:main`); hosts track `main`. Tag that commit `vX.Y.Z` to deploy the project page to production.
 
 ## License
 

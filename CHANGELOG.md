@@ -53,4 +53,5 @@ These matter to anyone running the stack. The public stack is not running.
 - The rate limit also matches the non-canonical lens and curator paths that Caddy still routes.
 - node-exporter listens only on the private address.
 - Restores keep the database password and the presigned tape URL off command lines.
-- The CI plan token is a `terraform-plan` environment secret behind a reviewer.
+- The CI plan job takes its token from the `terraform-plan` environment, which needs a required reviewer before the
+  token is added (runbook §1).
