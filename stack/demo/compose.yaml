@@ -134,7 +134,7 @@ services:
 
   forge:
     # Config renderer. Never the -train image (#33).
-    image: ghcr.io/smk762/argus-forge:0.3.0
+    image: ghcr.io/smk762/argus-forge:0.5.0
     restart: unless-stopped
     environment:
       - ARGUS_FORGE_EXPORT_ROOT=${ARGUS_FORGE_EXPORT_ROOT}
