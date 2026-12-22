@@ -168,7 +168,7 @@ services:
     # Browse seeded map jobs. Bake and OSM are refused unless armed; controls
     # and tiles are CPU work the image leaves open, so Caddy refuses them and
     # the :ro mounts back that up.
-    image: ghcr.io/smk762/argus-atlas:0.5.0
+    image: ghcr.io/smk762/argus-atlas:0.7.0
     restart: unless-stopped
     environment:
       - ATLAS_JOBS_DIR=/data/out/atlas
