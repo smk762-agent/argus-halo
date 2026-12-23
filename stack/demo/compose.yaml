@@ -140,6 +140,10 @@ services:
       - ARGUS_FORGE_EXPORT_ROOT=${ARGUS_FORGE_EXPORT_ROOT}
       - ARGUS_FORGE_READONLY=1
       - ARGUS_FORGE_API_TOKEN=${ARGUS_FORGE_API_TOKEN}
+      # Same-origin browser writes send Origin: https://$DOMAIN. Forge's
+      # DNS-rebinding guard allows that host only when it is listed here,
+      # matching lens and curator.
+      - ARGUS_FORGE_TRUSTED_HOSTS=${DOMAIN}
     # The image's own command plus an explicit --host: the suite now binds
     # loopback unless told otherwise (cortex DEFAULT_BIND), and Caddy reaches
     # forge across the compose network. No --cors: the studio frontend calls

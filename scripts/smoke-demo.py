@@ -231,10 +231,16 @@ def probe():
         code, text, _ = call("POST", f"/api/{svc}{path}", body, auth="Bearer visitor-guess")
         expect(f"POST /api/{svc}{path} with a visitor's own token passes {svc}'s token check",
                code not in (0, 401, 503), True, f"{code} {text}")
+        # A same-origin write that the token check accepted can still be 403
+        # from the DNS-rebinding guard when TRUSTED_HOSTS omits $DOMAIN. That
+        # 403 is not 401/503, so the check above would miss it.
+        expect(f"POST /api/{svc}{path} is not refused as cross-site",
+               "cross-site" not in text, True, f"{code} {text}")
 
     print("cross-site writes")
     for svc, path, body in (("curator", "/api/curator/scan/folder", {"folder": "/srv/argus/samples"}),
-                            ("lens", "/api/lens/caption", {})):
+                            ("lens", "/api/lens/caption", {}),
+                            ("forge", "/api/forge/config", {})):
         code, text, _ = call("POST", path, body, origin="https://evil.example")
         expect(f"{svc} refuses a foreign Origin", code, 403, text)
 
