@@ -36,7 +36,7 @@ write_files:
       # (argus-lens#45) but it is not switched on: ARGUS_BACKEND stays
       # openai-compat, so captions come from an OpenAI-compatible vision
       # endpoint (default: Cerebras gemma-4-31b). Flip ARGUS_BACKEND to replay
-      # once the CORTEX_* stores below are consumed.
+      # in the change that also renders the CORTEX_* store settings it reads.
       ARGUS_BACKEND=openai-compat
       ARGUS_OPENAI_COMPAT_BASE_URL=${lens_caption_base_url}
       ARGUS_OPENAI_COMPAT_MODEL=${lens_caption_model}
@@ -82,18 +82,6 @@ write_files:
       ARGUS_LENS_API_TOKEN=${lens_api_token}
       ARGUS_CURATOR_API_TOKEN=${curator_api_token}
       ARGUS_FORGE_API_TOKEN=${forge_api_token}
-
-      # --- cortex store contract (RESERVED, not yet consumed) ---------------
-      # The stores exist on core, but lens/curator 0.x do not read CORTEX_* yet
-      # (argus-lens#45). Wired now so replay + lineage capture land without
-      # re-plumbing; inert until a consumer ships. See README > Environment.
-      CORTEX_PG_URL=${cortex_pg_url}
-      CORTEX_QDRANT_URL=${cortex_qdrant_url}
-      CORTEX_S3_ENDPOINT=${cortex_s3_endpoint}
-      CORTEX_S3_BUCKET=${cortex_s3_bucket}
-      CORTEX_S3_ACCESS_KEY=${minio_access_key}
-      CORTEX_S3_SECRET_KEY=${minio_secret_key}
-      CORTEX_S3_REGION=us-east-1
 
   # Non-secret deploy knobs the fetched stack reads (apply.sh sources this
   # next to .env): the public domain for Caddy, the tape URL, and which stack

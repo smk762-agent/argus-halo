@@ -446,15 +446,14 @@ that still lives there, see §4b). Which hosts:
 
 | Rotating | Rebuilds | Why |
 |---|---|---|
-| `random_password.postgres` | **core and demo** | demo's `.env` carries `CORTEX_PG_URL`, which embeds the password |
-| `random_password.minio` | **core and demo** | demo's `.env` carries `CORTEX_S3_SECRET_KEY` |
+| `random_password.postgres` | core only | Postgres and its exporter run on core alone |
+| `random_password.minio` | core only | MinIO runs on core alone |
 | `random_password.grafana` | core only | Grafana runs on core alone |
 
-So a postgres/minio rotation is a **public outage**, not just a core rebuild: the
-demo host gets a new IPv4 (the DNS record updates), and its `caddy_data` volume
-goes with it, so Caddy re-issues its certificate on the way back up. Core also
-re-restores the tape — confirm `tape_dump_url` hasn't expired first (§5), or you
-rotate a password and lose the seed data in the same apply.
+The demo host holds no store credential, so none of these takes the public site
+down. Core re-restores the tape on its way back up — confirm `tape_dump_url`
+hasn't expired first (§5), or you rotate a password and lose the seed data in
+the same apply.
 
 For the Hetzner/Cloudflare API tokens, rotate at the provider and update the
 workspace variable.
