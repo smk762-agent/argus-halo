@@ -349,7 +349,9 @@ which may still hold deleted files open:
 read -rs TAPE_URL   # as above: the url never reaches a command line
 printf '%s\n' "$TAPE_URL" | ssh root@$(terraform output -raw demo_ipv4) \
   'IFS= read -r TAPE_DUMP_URL && export TAPE_DUMP_URL SEED_FORCE=1 &&
-   /opt/argus/stack/restore-seed.sh && docker compose -p argus restart'
+   /opt/argus/stack/restore-seed.sh &&
+   cd /opt/argus/stack && set -a && . /opt/argus/.env && . /opt/argus/deploy.env && set +a &&
+   docker compose -p argus -f /opt/argus/stack/compose.yaml restart'
 ```
 
 A tape with no `demo/` subtree is refused under `SEED_FORCE=1` and the current

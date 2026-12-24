@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS samples (
 
 
 QUERY_OR_FRAGMENT = re.compile(r"""[?#][^\s'"<>|]+""")
+SCHEME_PREFIX = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
 
 
 def clamp(value, limit=FIELD_MAX):
@@ -104,7 +105,7 @@ def strip_url(value):
     if text.lower() in KEYWORDS:
         return text.lower()
     head = text.lower().split(":", 1)[0]
-    if "://" not in text:
+    if not SCHEME_PREFIX.match(text):
         if head in ("data", "blob", "filesystem", "about", "javascript"):
             return head
         legacy = text[2:] if text.startswith("//") else text
