@@ -54,6 +54,8 @@ ENV = {
 # test is the service's own switch and not the token check in front of it.
 TOKENS = {svc: f"smoke-{svc}-token" for svc in ("lens", "curator", "forge")}
 ENV.update({f"ARGUS_{svc.upper()}_API_TOKEN": tok for svc, tok in TOKENS.items()})
+INSPECT_TIMEOUT = 60
+COMPOSE_TIMEOUT = 1800  # `up` pulls about 14 GB of images on a cold host
 failures = []
 
 
@@ -299,6 +301,16 @@ def csp_sink(compose):
            json.loads(noise.stdout or "{}").get("filtered", {}).get("extension"), 1, noise.stdout)
 
 
+def run(cmd, timeout, **kw):
+    """subprocess.run with a limit. An unchecked command that hangs reads as a failed one (124)."""
+    try:
+        return subprocess.run(cmd, timeout=timeout, **kw)
+    except subprocess.TimeoutExpired:
+        if kw.get("check"):
+            raise
+        return subprocess.CompletedProcess(cmd, 124, stdout="", stderr=f"timed out after {timeout} s")
+
+
 def secrets(compose):
     print("secrets")
     for svc in ("frontend", "caddy", "lens", "curator", "quarry", "forge", "proof", "atlas", "csp-reports"):
@@ -307,8 +319,8 @@ def secrets(compose):
         expect(f"{svc} is running", bool(ids), True, ps.stderr or "")
         if not ids:
             continue
-        env = subprocess.run(["docker", "inspect", "-f", "{{json .Config.Env}}", *ids],
-                             capture_output=True, text=True, check=False)
+        env = run(["docker", "inspect", "-f", "{{json .Config.Env}}", *ids], INSPECT_TIMEOUT,
+                  capture_output=True, text=True, check=False)
         expect(f"{svc} can be inspected", env.returncode, 0, env.stderr or "")
         if env.returncode == 0:
             if svc != "lens":
@@ -324,8 +336,8 @@ def main():
 
     def compose(*args, **kw):
         kw.setdefault("check", True)
-        return subprocess.run(["docker", "compose", "-p", "halo-smoke", "--env-file", str(work / "smoke.env"),
-                               "-f", str(work / "compose.yaml"), *args], **kw)
+        return run(["docker", "compose", "-p", "halo-smoke", "--env-file", str(work / "smoke.env"),
+                    "-f", str(work / "compose.yaml"), *args], COMPOSE_TIMEOUT, **kw)
 
     # smoke.env holds the generated settings: the work dir goes with the stack
     # unless --keep needs both (its bind mounts point into it).

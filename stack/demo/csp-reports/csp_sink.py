@@ -84,6 +84,8 @@ def _origin(parts, scheme):
         return None
     if not host or "@" in host:
         return None
+    if ":" in host:
+        host = f"[{host}]"  # hostname drops an IPv6 literal's brackets; without them the port is ambiguous
     path = parts.path if "@" not in parts.path else ""
     if scheme in EXTENSION_SCHEMES:
         return f"{scheme}://{host}"  # the extension id is the useful part, its paths are not
@@ -116,6 +118,8 @@ def strip_url(value):
         kept = _origin(parts, "")
         if kept:
             return kept
+        if "@" in text:
+            return "(unparsable)"  # no host to keep, and what is left may be userinfo
         return clamp(text.split("?", 1)[0].split("#", 1)[0].lower(), 40)
     try:
         parts = urllib.parse.urlsplit(text)
@@ -179,7 +183,7 @@ def normalise(report, header_ua):
     source = strip_url(source)
     try:
         location = f"{source}:{int(line)}" if source and line else source
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # json.loads reads Infinity as a float
         location = source
     doc = strip_url(doc)
     return {
@@ -262,9 +266,13 @@ class Store:
                 "INSERT INTO counts VALUES (?,?,?,?,?,?,?,?,?,1)"
                 " ON CONFLICT DO UPDATE SET n = n + 1", key)
         if r["sample"] or r["location"]:
+            # Capped per document, browser and noise too: summary() filters on those,
+            # so reports it drops must not use up the slots of the ones it keeps.
             (have,) = self.db.execute(
-                "SELECT count(*) FROM samples WHERE day=? AND disposition=? AND directive=? AND sink=? AND blocked=?",
-                (day, r["disposition"], r["directive"], r["sink"], r["blocked"])).fetchone()
+                "SELECT count(*) FROM samples WHERE day=? AND disposition=? AND directive=? AND sink=? AND blocked=?"
+                " AND document=? AND browser=? AND noise=?",
+                (day, r["disposition"], r["directive"], r["sink"], r["blocked"], r["document"],
+                 r["browser"], r["noise"])).fetchone()
             if have < SAMPLES_PER_KEY:
                 self.db.execute(
                     "INSERT OR IGNORE INTO samples VALUES (?,?,?,?,?,?,?,?,?,?)",

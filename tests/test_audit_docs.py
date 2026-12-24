@@ -72,6 +72,33 @@ def test_the_tape_docs_keep_the_url_presigned():
     for path in ("docs/runbook.md", "docs/tape.md"):
         text = (ROOT / path).read_text()
         assert "publish the tape at a stable address" not in text
+        assert re.search(r"keep the (url|tape) presigned", " ".join(text.split()), re.I), path
+        assert re.search(r"presigned url expires\W+r2 caps them at 7 days", " ".join(text.split()), re.I), path
+
+
+def test_the_changelog_rate_matches_waf():
+    waf = (ROOT / "waf.tf").read_text()
+    period, limit = (int(re.search(rf"^\s*{key}\s*=\s*(\d+)", waf, re.M).group(1))
+                     for key in ("period", "requests_per_period"))
+    entry = " ".join((ROOT / "CHANGELOG.md").read_text().split("**The edge rate limit is", 1)[1]
+                     .split("\n- ", 1)[0].split())
+    assert f"{limit} requests per {period} seconds" in entry
+    assert f"about {limit * 60 // period} per minute, slightly looser" in entry
+
+
+def test_runbook_resource_counts_match_the_configuration():
+    found = []
+    for path in [*ROOT.glob("*.tf"), *ROOT.glob("modules/*/*.tf")]:
+        for kind, name, body in re.findall(r'^resource "(\w+)" "(\w+)" \{\n(.*?)^\}', path.read_text(), re.S | re.M):
+            each = re.search(r"^  for_each\s*=\s*toset\(\[([^\]]*)\]\)", body, re.M)
+            assert each or not re.search(r"^  (for_each|count)\s*=", body, re.M), f"{kind}.{name}: count it here"
+            found += [f"{kind}.{name}"] * (len(each.group(1).split(",")) if each else 1)
+    runbook = (ROOT / "docs/runbook.md").read_text()
+    section = runbook.split("## 3. Deploy", 1)[1].split("\n## ", 1)[0]
+    assert f"({len(found)} resources)" in section
+    assert f"destroys all {len(found) - 1} other resources" in runbook
+    for address in set(found):
+        assert f"`{address}`" in section, address
 
 
 def test_environment_records_that_a_secret_rotation_destroys_host_disks():

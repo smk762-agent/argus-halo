@@ -13,6 +13,8 @@
 # one exception is Grafana, which admin_ip reaches on the public address: only
 # the Hetzner firewall (tests/security.tftest.hcl) limits it, and it holds no
 # store credentials (#15). check-cloud-init.sh refuses any other exception.
+# The `:?` makes compose refuse to start when PRIVATE_IP is unset or empty: a
+# bare `:5432:5432` would publish on every interface.
 
 # Pin the project name declaratively too (apply.sh also passes -p argus): an
 # ad-hoc invocation from /opt/argus/stack would otherwise derive the project
@@ -24,7 +26,7 @@ services:
   postgres:
     image: postgres:16.16
     restart: unless-stopped
-    ports: ["${PRIVATE_IP}:5432:5432"]
+    ports: ["${PRIVATE_IP:?PRIVATE_IP must be set}:5432:5432"]
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
@@ -44,7 +46,7 @@ services:
     # gate moves with it.
     image: qdrant/qdrant:v1.18.3
     restart: unless-stopped
-    ports: ["${PRIVATE_IP}:6333:6333"]
+    ports: ["${PRIVATE_IP:?PRIVATE_IP must be set}:6333:6333"]
     volumes: ["/opt/argus/data/qdrant:/qdrant/storage"]
 
   minio:
@@ -54,7 +56,7 @@ services:
     image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
     restart: unless-stopped
     command: server /data --console-address ":9001"
-    ports: ["${PRIVATE_IP}:9000:9000"]
+    ports: ["${PRIVATE_IP:?PRIVATE_IP must be set}:9000:9000"]
     environment:
       - MINIO_ROOT_USER=${MINIO_ROOT_USER}
       - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
@@ -83,7 +85,7 @@ services:
     pid: host
     command:
       - "--path.rootfs=/host"
-      - "--web.listen-address=${PRIVATE_IP}:9100"
+      - "--web.listen-address=${PRIVATE_IP:?PRIVATE_IP must be set}:9100"
     volumes: ["/:/host:ro,rslave"]
 
   postgres-exporter:
@@ -97,7 +99,7 @@ services:
     image: prom/prometheus:v3.17.0
     restart: unless-stopped
     # Private only -- reach the UI with `ssh -L 9090:<private_ip>:9090`.
-    ports: ["${PRIVATE_IP}:9090:9090"]
+    ports: ["${PRIVATE_IP:?PRIVATE_IP must be set}:9090:9090"]
     volumes:
       # Rendered from prometheus.yml.tpl by apply.sh (scrape targets carry
       # host IPs, which prometheus cannot read from the environment itself).

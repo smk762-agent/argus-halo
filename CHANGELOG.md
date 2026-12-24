@@ -5,8 +5,21 @@ bump may break things.
 
 ## [Unreleased]
 
+### Changed
+
+- The demo host's `.env` no longer carries the reserved `CORTEX_*` keys, two of them store credentials nothing there
+  reads. Rotating the Postgres or MinIO password now rebuilds core alone, unless the same apply picks up a new
+  `tape_dump_url`, which both hosts carry. The key set is part of `user_data`, so the next apply **replaces the demo
+  host**.
+
 ### Fixed
 
+- Core's compose file refuses to start when `PRIVATE_IP` is unset, instead of publishing the stores on every interface.
+- The CSP report sink keeps no userinfo from a URL it can't parse, brackets IPv6 hosts, accepts a report whose line
+  number is `Infinity`, and no longer lets filtered reports use up the sample slots of real ones.
+- `check-cloud-init.sh` fails on a registry's 401 or 403 for a pinned image, reads `$VAR` as well as `${VAR}`, and
+  finds a committed `.env` in any directory.
+- The project page's CSP lets Cloudflare Web Analytics send its data.
 - The demo forge lists `$DOMAIN` in `ARGUS_FORGE_TRUSTED_HOSTS`, so a same-origin
   `POST /config` from the studio frontend is not refused as cross-site.
 
@@ -24,6 +37,7 @@ These matter to anyone running the stack. The public stack is not running.
   certificate). A host that only runs `argus-update` gets the new services without their tokens.
 - **`admin_ip` must be a /24 or narrower** (it was /8), or a /48 or narrower for IPv6. Narrow the HCP workspace variable before the next plan.
 - **The edge rate limit is 3 requests per 10 seconds** per IP on caption, scan and upload (it was 15 per minute).
+  That is about 18 per minute, slightly looser: Cloudflare's free plan allows only a 10-second period.
 - **A forced re-seed (`SEED_FORCE=1`) now removes what the new tape lacks**, and is refused when the tape has no
   `demo/` subtree.
 - **The restore stops when it can't read the running Qdrant version**, instead of skipping the version check.
