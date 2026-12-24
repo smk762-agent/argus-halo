@@ -37,18 +37,6 @@
  ],
  "entries": [
   {
-   "rule": "agent-instruction-owners",
-   "path": ".cursor/rules/agent-coding-packs.mdc",
-   "text": "---",
-   "count": 1
-  },
-  {
-   "rule": "agent-instruction-owners",
-   "path": "AGENTS.md",
-   "text": "<!-- ai-audit:agent-packs:start -->",
-   "count": 1
-  },
-  {
    "rule": "compose-loopback",
    "path": "stack/core/compose.yaml",
    "text": "network_mode: host",
