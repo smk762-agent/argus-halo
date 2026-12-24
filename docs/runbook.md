@@ -450,10 +450,16 @@ that still lives there, see §4b). Which hosts:
 | `random_password.minio` | core only | MinIO runs on core alone |
 | `random_password.grafana` | core only | Grafana runs on core alone |
 
-The demo host holds no store credential, so none of these takes the public site
-down. Core re-restores the tape on its way back up — confirm `tape_dump_url`
-hasn't expired first (§5), or you rotate a password and lose the seed data in
-the same apply.
+Core re-restores the tape on its way back up — confirm `tape_dump_url` hasn't
+expired first (§5), or you rotate a password and lose the seed data in the same
+apply.
+
+The demo host holds no store credential, so a rotation on its own leaves the
+public site up. **Refreshing `tape_dump_url` does not**: both hosts carry the URL
+in `deploy.env`, so an apply that picks up a new one rebuilds demo as well. That
+is a **public outage**: the demo host gets a new IPv4 (the DNS record updates),
+and its `caddy_data` volume goes with it, so Caddy re-issues its certificate on
+the way back up.
 
 For the Hetzner/Cloudflare API tokens, rotate at the provider and update the
 workspace variable.
