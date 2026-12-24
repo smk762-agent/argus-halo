@@ -9,3 +9,8 @@ on:
 jobs:
   suite:
     uses: smk762/argus-ci/.github/workflows/suite-check.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960 # v1.3.0
+
+  suite-rules:
+    # Lint rules that each rule out a class of audit finding. A new violation fails; the ones here on
+    # adoption are in .suite-rules-baseline.json, which may only shrink.
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@02cc7ae59c58c1136a4e460f4baca9957fd49ff2 # v1.4.0
