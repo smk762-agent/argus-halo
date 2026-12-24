@@ -111,6 +111,26 @@ def test_a_service_with_no_containers_is_a_failed_check_not_a_crash(smoke):
     assert len([f for f in smoke.failures if f.endswith("is running")]) == 9
 
 
+def test_a_hung_docker_command_is_a_failed_check_not_a_hang(smoke, monkeypatch):
+    def hang(cmd, timeout=None, **kw):
+        assert timeout, f"no timeout on {cmd}"
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    run = smoke.subprocess.run
+    monkeypatch.setattr(smoke.subprocess, "run",
+                        lambda cmd, **kw: hang(cmd, **kw) if cmd[:2] == ["docker", "inspect"] else run(cmd, **kw))
+    smoke.secrets(lambda *a, **kw: smoke.subprocess.run(["docker", "compose", "-f", "x", *a], **kw))
+    assert len([f for f in smoke.failures if f.endswith("can be inspected")]) == 9
+
+
+def test_every_docker_command_has_a_timeout(smoke, monkeypatch):
+    run, limits = smoke.subprocess.run, []
+    monkeypatch.setattr(smoke.subprocess, "run",
+                        lambda cmd, timeout=None, **kw: (limits.append(timeout), run(cmd, **kw))[1])
+    assert smoke.main() == 0
+    assert limits and all(limits)
+
+
 def test_a_service_token_outside_its_service_and_caddy_fails(smoke, monkeypatch):
     run = smoke.subprocess.run
     leaked = '["ARGUS_LENS_API_TOKEN=%s"]' % smoke.TOKENS["lens"]

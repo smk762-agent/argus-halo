@@ -43,40 +43,6 @@ variable "ssh_key_ids" {
   type        = list(string)
 }
 
-# --- cortex contract, handed down from modules/core --------------------------
-
-variable "cortex_pg_url" {
-  description = "Lineage store DSN, from the core module."
-  type        = string
-  sensitive   = true
-}
-
-variable "cortex_qdrant_url" {
-  description = "Vector store URL, from the core module."
-  type        = string
-}
-
-variable "cortex_s3_endpoint" {
-  description = "Blob store endpoint, from the core module."
-  type        = string
-}
-
-variable "cortex_s3_bucket" {
-  description = "Blob store bucket, from the core module."
-  type        = string
-}
-
-variable "minio_access_key" {
-  description = "MinIO root user."
-  type        = string
-}
-
-variable "minio_secret_key" {
-  description = "MinIO root password."
-  type        = string
-  sensitive   = true
-}
-
 # The demo host restores the same tape core does, but reads only its demo/ subtree
 # (quarry/forge/proof/samples seed) via restore-seed.sh. Empty => tiers start
 # empty. See variables.tf (root) for the full contract and docs/tape.md.

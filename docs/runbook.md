@@ -150,18 +150,21 @@ terraform plan          # review: runs remotely in HCP
 terraform apply         # type 'yes' at the prompt
 ```
 
-Expected resource graph on a clean apply (14 resources):
-
-The demo host runs 10 containers: `caddy`, `frontend`, `lens`, `curator`,
-`quarry`, `forge`, `proof`, `atlas`, `csp-reports`, `node-exporter`. Core is unchanged.
+Expected resource graph on a clean apply (17 resources):
 
 - `hcloud_ssh_key.admin`
 - `hcloud_network.argus` + `hcloud_network_subnet.argus`
-- `random_password.postgres`, `random_password.minio`, `random_password.grafana`
+- `random_password.postgres`, `random_password.minio`, `random_password.grafana`,
+  and `random_password.service_token` for `lens`, `curator` and `forge` (three)
 - `module.core`: `hcloud_server.core` + `hcloud_firewall.core`
 - `module.demo`: `hcloud_server.demo` + `hcloud_firewall.demo`
 - `cloudflare_dns_record.demo`, `cloudflare_zone_setting.ssl`,
   `cloudflare_r2_bucket.tape`, `cloudflare_ruleset.demo_ratelimit`
+
+The demo host runs 10 containers: `caddy`, `frontend`, `lens`, `curator`,
+`quarry`, `forge`, `proof`, `atlas`, `csp-reports`, `node-exporter`. Core runs
+7: `postgres`, `qdrant`, `minio`, `node-exporter`, `postgres-exporter`,
+`prometheus`, `grafana`.
 
 Grab the outputs:
 
@@ -405,7 +408,7 @@ disposable VMs. Two options:
 ```bash
 # Keep the tape (usual case) -- destroy everything else.
 # -exclude is the inverse of -target, so this needs no list to keep in step with
-# the resource graph; it destroys all 13 other resources.
+# the resource graph; it destroys all 16 other resources.
 terraform destroy -exclude=cloudflare_r2_bucket.tape
 
 # Really delete the bucket -- empty it first (R2, like S3, refuses to delete a
@@ -446,15 +449,20 @@ that still lives there, see §4b). Which hosts:
 
 | Rotating | Rebuilds | Why |
 |---|---|---|
-| `random_password.postgres` | **core and demo** | demo's `.env` carries `CORTEX_PG_URL`, which embeds the password |
-| `random_password.minio` | **core and demo** | demo's `.env` carries `CORTEX_S3_SECRET_KEY` |
+| `random_password.postgres` | core only | Postgres and its exporter run on core alone |
+| `random_password.minio` | core only | MinIO runs on core alone |
 | `random_password.grafana` | core only | Grafana runs on core alone |
 
-So a postgres/minio rotation is a **public outage**, not just a core rebuild: the
-demo host gets a new IPv4 (the DNS record updates), and its `caddy_data` volume
-goes with it, so Caddy re-issues its certificate on the way back up. Core also
-re-restores the tape — confirm `tape_dump_url` hasn't expired first (§5), or you
-rotate a password and lose the seed data in the same apply.
+Core re-restores the tape on its way back up — confirm `tape_dump_url` hasn't
+expired first (§5), or you rotate a password and lose the seed data in the same
+apply.
+
+The demo host holds no store credential, so a rotation on its own leaves the
+public site up. **Refreshing `tape_dump_url` does not**: both hosts carry the URL
+in `deploy.env`, so an apply that picks up a new one rebuilds demo as well. That
+is a **public outage**: the demo host gets a new IPv4 (the DNS record updates),
+and its `caddy_data` volume goes with it, so Caddy re-issues its certificate on
+the way back up.
 
 For the Hetzner/Cloudflare API tokens, rotate at the provider and update the
 workspace variable.

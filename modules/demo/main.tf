@@ -13,12 +13,6 @@ resource "hcloud_server" "demo" {
 
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     domain                = var.domain
-    cortex_pg_url         = var.cortex_pg_url
-    cortex_qdrant_url     = var.cortex_qdrant_url
-    cortex_s3_endpoint    = var.cortex_s3_endpoint
-    cortex_s3_bucket      = var.cortex_s3_bucket
-    minio_access_key      = var.minio_access_key
-    minio_secret_key      = var.minio_secret_key
     curator_scan_root     = var.curator_scan_root
     curator_export_root   = var.curator_export_root
     tape_dump_url         = var.tape_dump_url
