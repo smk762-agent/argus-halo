@@ -418,10 +418,12 @@ if gpu:
 # The read-only switches are load-bearing (several are not image defaults), so
 # deleting or flipping one is a build failure rather than a review catch.
 required = {
-    "lens": {"LENS_READ_ONLY": "1", "LENS_URL_FETCH": "off", "ARGUS_REFINE": "off"},
-    "curator": {"CURATOR_ALLOW_MOVE": "0", "CURATOR_ALLOW_DELETE": "0"},
+    "lens": {"LENS_READ_ONLY": "1", "LENS_URL_FETCH": "off", "ARGUS_REFINE": "off",
+             "LENS_TRUSTED_HOSTS": "${DOMAIN}"},
+    "curator": {"CURATOR_ALLOW_MOVE": "0", "CURATOR_ALLOW_DELETE": "0",
+                "CURATOR_TRUSTED_HOSTS": "${DOMAIN}"},
     "quarry": {"QUARRY_ALLOW_FETCH": "0"},
-    "forge": {"ARGUS_FORGE_READONLY": "1"},
+    "forge": {"ARGUS_FORGE_READONLY": "1", "ARGUS_FORGE_TRUSTED_HOSTS": "${DOMAIN}"},
     "proof": {"ARGUS_PROOF_READ_ONLY": "1"},
     "atlas": {"ATLAS_ALLOW_BAKE": "", "ATLAS_ALLOW_OSM": ""},
 }

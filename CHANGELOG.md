@@ -5,6 +5,11 @@ bump may break things.
 
 ## [Unreleased]
 
+### Fixed
+
+- The demo forge lists `$DOMAIN` in `ARGUS_FORGE_TRUSTED_HOSTS`, so a same-origin
+  `POST /config` from the studio frontend is not refused as cross-site.
+
 ## [0.1.0] - 2026-12-21
 
 The first tagged release. It lists what changed since `main` was last advanced (`7bd9bf0`, 2026-11-25).
