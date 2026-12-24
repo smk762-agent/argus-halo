@@ -10,7 +10,7 @@
 #   templatefile):
 #   1. the rendered document is valid YAML with the write_files we expect,
 #      and the embedded argus-update bootstrap is valid bash,
-#   2. every ${VAR} the stack's compose files interpolate is defined by the
+#   2. every ${VAR} or $VAR the stack's compose files interpolate is defined by the
 #      rendered .env + deploy.env -- the files and the templates are edited
 #      separately, and an undefined variable becomes an empty string on the
 #      host (an empty mount target, an unbound port) with no error anywhere,
@@ -27,8 +27,8 @@
 #   6. every pinned image tag answers a registry manifest request -- an
 #      unpullable pin aborts `compose up` as a unit and nothing on the host
 #      starts (runbook > 521/522). Same shape as preflight.tf: ask, don't
-#      guess. Network-dependent, so transport failures warn and skip; a
-#      definitive 404 fails.
+#      guess. Network-dependent, so transport failures, 429 and 5xx warn and
+#      skip; a refusal (401, 403 or 404) fails.
 #
 # Checks 2 and 4-5 are the cross-file invariants nothing else in the repo
 # enforces.
@@ -170,7 +170,7 @@ import re, sys, yaml
 
 repo, work = sys.argv[1], sys.argv[2]
 
-# Every ${VAR} a compose file (or the prometheus template) interpolates must be
+# Every variable a compose file (or the prometheus template) interpolates must be
 # defined by the env files apply.sh sources: the rendered .env + deploy.env.
 # The two sides are edited separately; an undefined variable silently becomes
 # an empty string on the host.
@@ -183,12 +183,16 @@ for tier in ("core", "demo"):
                 defined.add(line.split("=", 1)[0])
     def interpolated(path):
         # Per line, comments stripped: a ${VAR} mentioned in prose is not a
-        # reference compose would expand.
+        # reference compose would expand. Compose expands $VAR and
+        # ${VAR:?message} as well as ${VAR}; $$ is its escape for a literal $.
+        # ${VAR:-default} needs no definition.
         out = set()
         for line in open(path):
             if line.lstrip().startswith("#"):
                 continue
-            out |= set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", line))
+            for braced, bare in re.findall(r"\$(?:\{([A-Za-z_]\w*)(?!\w|:?[-+])|([A-Za-z_]\w*))",
+                                           line.replace("$$", "")):
+                out.add(braced or bare)
         return out
 
     compose_path = f"{repo}/stack/{tier}/compose.yaml"
@@ -349,10 +353,13 @@ routed = {m.group(1) for m in
 # service is checked: .env's ARGUS_LENS_URL is a server-side address (compose
 # DNS, http://lens:8100), a different value on purpose.
 env = compose["services"]["frontend"].get("environment") or []
+# The one browser-facing key studio does not name *_BROWSER_URL (argus-studio#224).
+browser_facing = {"ARGUS_CSP_REPORT_URL"}
 urls = {}
 for entry in env:
     key, _, value = str(entry).partition("=")
-    if re.fullmatch(r"ARGUS_[A-Z0-9]+_URL", key) and not key.endswith("_BROWSER_URL"):
+    if re.fullmatch(r"ARGUS_[A-Z0-9_]+_URL", key) and not key.endswith("_BROWSER_URL") \
+            and key not in browser_facing:
         sys.exit(f"error: frontend sets {key}; studio 0.7 reads ARGUS_<X>_BROWSER_URL, "
                  "and ARGUS_<PEER>_URL is the server-side peer name")
     if re.fullmatch(r"ARGUS_[A-Z0-9_]+_URL", key):
@@ -375,7 +382,7 @@ print(f"  frontend ARGUS_*_BROWSER_URL values == routed namespaces ({len(urls)})
 PY
 
 say "checking nothing private is committed or published"
-tracked="$(git -C "$repo" ls-files '*.tfvars' '*.tfstate' '*.tfstate.*' '.env')"
+tracked="$(git -C "$repo" ls-files '*.tfvars' '*.tfstate' '*.tfstate.*' '*.env')"
 [ -z "$tracked" ] || die "never commit these: $tracked"
 # The suite's docs gate (ai-code-auditor, argus-handbook) refuses these; use
 # $(terraform output ...) or a placeholder instead.
@@ -383,7 +390,7 @@ if grep -nE '\b(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01])|169\.254)\.[0
   "$repo/README.md" "$repo"/docs/*.md "$repo"/docs/adr/*.md; then
   die "private addresses or server paths in published docs (above)"
 fi
-echo "  no tfvars/state tracked; docs carry no private addresses or server paths"
+echo "  no tfvars/state/.env tracked; docs carry no private addresses or server paths"
 
 say "checking pins are exact and the demo posture is declared"
 python3 - "$repo" "$caddyfile" <<'PY'
@@ -510,10 +517,11 @@ if gone:
 if not re.search(r"@delete\s*\{\s*method DELETE\s+path /api/\*\s*\}", caddyfile):
     sys.exit("error: @delete must match every DELETE under /api/*")
 # Core publishes on the private interface, except Grafana (firewalled to admin_ip).
+# `:?` is required: an unset ${PRIVATE_IP} would leave ":5432:5432", every interface.
 for name, svc in tiers["core"].items():
-    public = [p for p in svc.get("ports") or [] if not str(p).startswith("${PRIVATE_IP}:")]
+    public = [p for p in svc.get("ports") or [] if not str(p).startswith("${PRIVATE_IP:?")]
     if public and name != "grafana":
-        sys.exit(f"error: stack/core {name} publishes {public}; bind to ${{PRIVATE_IP}}")
+        sys.exit(f"error: stack/core {name} publishes {public}; bind to ${{PRIVATE_IP:?message}}")
 
 # A restore must no-op over live data unless an operator says otherwise.
 for path in ("core/restore-tape.sh", "demo/restore-seed.sh"):
@@ -529,9 +537,10 @@ say "checking every pinned image tag is pullable"
 # unit on the host: nothing starts, Caddy never binds, Cloudflare serves
 # 521/522 (the repo has the near-miss on record: argus-quarry v0.2.2 looked
 # releasable but never published). Ask each registry for the manifest, exactly
-# preflight.tf's move. Anonymous pull tokens suffice for public images; a
-# transport failure warns and skips so an offline run still passes, a
-# definitive 404 fails the build.
+# preflight.tf's move. Anonymous pull tokens suffice for public images. A
+# transport failure, 429 or 5xx warns and skips so an offline run still passes.
+# A refusal fails the build: for a repository that does not exist, Docker Hub
+# and quay.io grant a token and answer 401, and ghcr.io refuses the token (403).
 images="$(python3 - "$repo/stack/demo/compose.yaml" "$repo/stack/core/compose.yaml" <<'PY'
 import sys, yaml
 seen = []
@@ -580,7 +589,13 @@ while IFS= read -r image; do
     *)         registry="registry-1.docker.io"; path="library/$name"
                token_url="https://auth.docker.io/token?service=registry.docker.io&scope=repository:$path:pull" ;;
   esac
-  token="$(curl -fsS --max-time 15 "$token_url" 2>/dev/null \
+  answer="$(curl -sS --max-time 15 -w '\n%{http_code}' "$token_url" 2>/dev/null || true)"
+  case "${answer##*$'\n'}" in
+    401|403|404) die "$image is NOT pullable ($registry refused an anonymous pull token, HTTP ${answer##*$'\n'}).
+       The repository is missing or private, and an unpullable pin aborts the
+       whole stack at compose up. Fix the image before applying." ;;
+  esac
+  token="$(printf '%s' "${answer%$'\n'*}" \
     | python3 -c 'import sys,json;print(json.load(sys.stdin).get("token",""))' 2>/dev/null || true)"
   if [ -z "$token" ]; then
     warn "no anonymous pull token for $image -- skipping pullability check (network?)"
@@ -592,7 +607,7 @@ while IFS= read -r image; do
     "https://$registry/v2/$path/manifests/$tag" || true)"
   case "$code" in
     200) echo "  $image: pullable" ;;
-    404) die "$image is NOT pullable (manifest 404). An unpullable pin aborts the whole
+    401|403|404) die "$image is NOT pullable (manifest $code). An unpullable pin aborts the whole
        stack at compose up -- nothing on the host starts (runbook > 521/522). Fix
        the tag before applying." ;;
     000|"") warn "no answer from $registry for $image -- skipping pullability check (network?)" ;;

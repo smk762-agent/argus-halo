@@ -16,12 +16,17 @@ def _text(rel):
 def listen_addresses(text):
     """Every --web.listen-address value outside a comment."""
     code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
-    return re.findall(r"--web\.listen-address[= ]\s*([^\s\"']+)", code)
+    return re.findall(r"--web\.listen-address[= ]\s*[\"']?((?:\$\{[^}]*\}|[^\s\"'])+)", code)
 
 
 def test_listen_addresses_are_read_from_code_not_comments():
     text = '# "--web.listen-address=10.0.1.20:9100"\n      - "--web.listen-address=0.0.0.0:9100"\n'
     assert listen_addresses(text) == ["0.0.0.0:9100"]
+
+
+def test_a_quoted_listen_address_is_read():
+    assert listen_addresses('- --web.listen-address="0.0.0.0:9100"') == ["0.0.0.0:9100"]
+    assert listen_addresses("- --web.listen-address '0.0.0.0:9100'") == ["0.0.0.0:9100"]
 
 
 def test_demo_node_exporter_binds_the_private_address():
@@ -30,7 +35,16 @@ def test_demo_node_exporter_binds_the_private_address():
 
 
 def test_core_node_exporter_binds_its_private_address():
-    assert listen_addresses(_text("stack/core/compose.yaml")) == ["${PRIVATE_IP}:9100"]
+    assert listen_addresses(_text("stack/core/compose.yaml")) == [
+        "${PRIVATE_IP:?PRIVATE_IP must be set}:9100"]
+
+
+def test_core_refuses_to_start_without_a_private_address():
+    # An unset ${PRIVATE_IP} leaves ":5432:5432", which publishes on every interface.
+    code = "\n".join(line.split("#", 1)[0] for line in _text("stack/core/compose.yaml").splitlines())
+    uses = re.findall(r"\$\{?PRIVATE_IP[^}]*\}?", code)
+    assert len(uses) == 5  # postgres, qdrant, minio, prometheus, node-exporter
+    assert all(use.startswith("${PRIVATE_IP:?") for use in uses), uses
 
 
 def test_forge_does_not_enable_cors():
