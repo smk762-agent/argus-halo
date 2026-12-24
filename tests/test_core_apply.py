@@ -51,3 +51,17 @@ def test_both_scrape_addresses_set_renders_and_starts_the_stack(host):
     assert result.returncode == 0, result.stderr
     assert (host.opt / "prometheus.yml").is_file()
     assert "docker compose -p argus -f compose.yaml up -d" in host.log.read_text()
+
+
+def test_failed_envsubst_leaves_existing_prometheus_config_intact(host):
+    # Way in: apply.sh redirecting envsubst directly into /opt/argus/prometheus.yml
+    # truncates the live config before envsubst runs, leaving it empty on failure.
+    (host.opt / "deploy.env").write_text("TAPE_DUMP_URL=x\nDEMO_PRIVATE_IP=127.0.0.2\n")
+    original = "global:\n  scrape_interval: 15s\n"
+    prom = host.opt / "prometheus.yml"
+    prom.write_text(original)
+    host.fake("envsubst", "#!/usr/bin/env bash\nexit 1\n")
+    result = apply(host)
+    assert result.returncode != 0
+    assert prom.read_text() == original
+    assert list(host.opt.glob("prometheus.yml.*")) == []

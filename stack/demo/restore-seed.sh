@@ -19,15 +19,21 @@ set -a
 set +a
 
 MARKER=/srv/argus/.seed-restored
-# Set while a forced re-seed is replacing data; a run that finds it finishes the job.
+# Set while a forced re-seed is replacing data; records the tape URL so a
+# resumed run finishes with the same tape instead of falling back to deploy.env.
 RESEED=/srv/argus/.seed-reseed-pending
-[ -f "$RESEED" ] && SEED_FORCE=1
+PENDING_URL=""
+if [ -f "$RESEED" ]; then
+  SEED_FORCE=1
+  IFS= read -r PENDING_URL < "$RESEED" || true
+fi
 
 # deploy.env carries the URL the host was born with -- useless once an R2
 # presign has expired. An operator-supplied TAPE_DUMP_URL (captured above)
-# takes precedence:
+# takes precedence, then any URL recorded when an earlier forced re-seed was
+# interrupted, before falling back to deploy.env:
 #   TAPE_DUMP_URL='<fresh url>' /opt/argus/stack/restore-seed.sh
-TAPE_URL="${CLI_TAPE_URL:-${TAPE_DUMP_URL:-}}"
+TAPE_URL="${CLI_TAPE_URL:-${PENDING_URL:-${TAPE_DUMP_URL:-}}}"
 
 # SEED_FORCE=1 replaces an existing seed: whatever the new tape lacks is removed.
 [ -f "$MARKER" ] && [ "${SEED_FORCE:-}" != 1 ] && { echo "demo seed already restored"; exit 0; }
@@ -99,7 +105,7 @@ fi
 rm -rf /srv/argus/tape && mkdir -p /srv/argus/tape
 tar --zstd -xf tape.tar.zst -C /srv/argus/tape demo
 if [ "${SEED_FORCE:-}" = 1 ]; then
-  touch "$RESEED"
+  (umask 077 && printf '%s\n' "$TAPE_URL" > "$RESEED")
   rm -f "$MARKER"
 fi
 

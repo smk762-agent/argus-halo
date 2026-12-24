@@ -24,6 +24,10 @@ def test_admin_ip_rejects_a_prefix_broader_than_24():
     assert re.search(r"tonumber\(regex\([^)]+\)\) >= \(strcontains\(var\.admin_ip, \":\"\) \? 48 : 24\)", text)
 
 
+def _matches_ghcr_count(text: str, count: int) -> bool:
+    return bool(re.search(rf"(?<!\d){count} GHCR\b", text)) or (count == 7 and "seven GHCR" in text)
+
+
 def test_runbook_counts_match_the_demo_compose():
     demo = yaml.safe_load((ROOT / "stack/demo/compose.yaml").read_text())["services"]
     runbook = (ROOT / "docs/runbook.md").read_text()
@@ -33,8 +37,35 @@ def test_runbook_counts_match_the_demo_compose():
         assert f"`{name}`" in section
     ghcr = [name for name, svc in demo.items() if str(svc.get("image", "")).startswith("ghcr.io/")]
     trouble = runbook.split("## 8. Troubleshooting", 1)[1]
-    assert f"{len(ghcr)} GHCR" in trouble or "seven GHCR" in trouble and len(ghcr) == 7
+    assert _matches_ghcr_count(trouble, len(ghcr))
     assert "`python`" in trouble
+
+
+def test_ghcr_count_assertion_does_not_match_substrings():
+    assert _matches_ghcr_count("7 GHCR images", 7)
+    assert not _matches_ghcr_count("17 GHCR images", 7)
+    assert not _matches_ghcr_count("27 GHCR images", 7)
+
+
+def test_check_cloud_init_docker_caddy_validate_uses_caddyfile_adapter():
+    text = (ROOT / "scripts/check-cloud-init.sh").read_text()
+    assert "caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile" in text
+
+
+def test_runbook_reseed_restart_sets_compose_file_and_env():
+    runbook = (ROOT / "docs/runbook.md").read_text()
+    idx = runbook.index("export TAPE_DUMP_URL SEED_FORCE=1")
+    snippet = runbook[idx:idx + 300]
+    assert "-f /opt/argus/stack/compose.yaml restart" in snippet
+    assert ". /opt/argus/.env" in snippet and ". /opt/argus/deploy.env" in snippet
+
+
+def test_check_plan_test_requires_exact_refusal_contract():
+    text = (ROOT / "tests/check_plan_test.sh").read_text()
+    assert 'expect_refuse "would be lost"' in text
+    assert 'expect_refuse "no plan summary found"' in text
+    assert 'expect_refuse "usage: check-plan.py"' in text
+    assert '"$rc" -ne 1' in text
 
 
 def test_the_tape_docs_keep_the_url_presigned():

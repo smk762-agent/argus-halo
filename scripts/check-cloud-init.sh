@@ -211,7 +211,7 @@ if command -v caddy >/dev/null; then
   echo "  Caddyfile: valid"
 elif command -v docker >/dev/null; then
   docker run --rm -e DOMAIN=argus.example.test -v "$caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 \
-    caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
     || die "caddy validate failed on stack/demo/Caddyfile"
   echo "  Caddyfile: valid (via docker)"
 else

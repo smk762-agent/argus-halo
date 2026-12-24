@@ -70,6 +70,17 @@ def test_urls_keep_origin_and_path_only():
     assert sink.strip_url("example.com:443") == "example.com:443"
 
 
+def test_schemeless_url_with_url_in_query_strips_userinfo_and_query():
+    # Way in: a scheme-less blocked-uri/document-uri whose query contains "://".
+    # Matching "://" anywhere skipped the "//" prefix and let urlsplit treat
+    # "user" or "localhost" as the scheme.
+    got = sink.strip_url("user:secret@host/app?next=https://x")
+    assert got == "host/app"
+    assert "secret" not in got
+    assert sink.strip_url("localhost:8080/app?r=http://y") == "localhost:8080/app"
+    assert sink.strip_url("//user:secret@host/app?next=https://x") == "host/app"
+
+
 def test_an_unparsable_url_keeps_no_userinfo():
     for value in ("user:secret@", ":secret@/path", "user:secret@host.test:port/a", "user:se?cret@host.test"):
         assert sink.strip_url(value) == "(unparsable)", value
