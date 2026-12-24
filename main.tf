@@ -98,15 +98,7 @@ module "demo" {
   admin_ip    = var.admin_ip
   domain      = var.domain
 
-  # The whole point of the split: cortex's contract, handed over as outputs.
-  # Reserved: lens/curator 0.x don't consume CORTEX_* yet (argus-lens#45).
-  cortex_pg_url      = module.core.cortex_pg_url
-  cortex_qdrant_url  = module.core.cortex_qdrant_url
-  cortex_s3_endpoint = module.core.cortex_s3_endpoint
-  cortex_s3_bucket   = module.core.cortex_s3_bucket
-  minio_access_key   = module.core.minio_access_key
-  minio_secret_key   = random_password.minio.result
-  stack_tarball_url  = local.stack_tarball_url
+  stack_tarball_url = local.stack_tarball_url
 
   # Same tape core restores, but the demo host reads only its demo/ subtree to
   # seed the quarry/forge/proof/samples mounts (#9). One URL to rotate.

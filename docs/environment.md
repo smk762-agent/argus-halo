@@ -63,13 +63,6 @@ Where each value comes from:
 | `ARGUS_LENS_API_TOKEN` | lens, caddy | `random_password` | generated | **yes** |
 | `ARGUS_CURATOR_API_TOKEN` | curator, caddy | `random_password` | generated | **yes** |
 | `ARGUS_FORGE_API_TOKEN` | forge, caddy | `random_password` | generated | **yes** |
-| `CORTEX_PG_URL` | *reserved* | core output | derived | **yes** |
-| `CORTEX_QDRANT_URL` | *reserved* | core output | derived | no |
-| `CORTEX_S3_ENDPOINT` | *reserved* | core output | derived | no |
-| `CORTEX_S3_BUCKET` | *reserved* | core output | `argus-tape` | no |
-| `CORTEX_S3_ACCESS_KEY` | *reserved* | `minio_access_key` | `argus` | no |
-| `CORTEX_S3_SECRET_KEY` | *reserved* | `random_password` | generated | **yes** |
-| `CORTEX_S3_REGION` | *reserved* | code | `us-east-1` | no |
 
 A few flags are set on the service in `stack/demo/compose.yaml` rather than in
 this file. They are fixed demo posture, not secrets, and a change to `.env`
@@ -94,9 +87,10 @@ config dry-run keep working
 `ARGUS_PLAIN_HTTP_KEY_HOSTS` is not set, because no cortex client here sends a
 token.
 
-`CORTEX_*` is reserved: nothing running here consumes it yet, so no container
-receives it. The core stores are provisioned and seeded ahead of lens's
+No `CORTEX_*` key is rendered: nothing running here reads one, and two of them
+are store credentials. The core stores are provisioned and seeded ahead of lens's
 lineage-replay backend ([argus-lens#45](https://github.com/smk762/argus-lens/issues/45)).
+The change that switches it on adds the keys lens needs, from `modules/core`'s outputs.
 Until then lens captions through an OpenAI-compatible vision endpoint; set
 `lens_caption_api_key` in HCP or captions return `401`.
 

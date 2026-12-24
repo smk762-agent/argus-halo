@@ -1,6 +1,7 @@
-# These are cortex's contract, verbatim. modules/demo feeds them straight into
-# CORTEX_PG_URL / CORTEX_QDRANT_URL / CORTEX_S3_ENDPOINT. If cortex's store layer
-# ever grows a fourth backend, it shows up here first.
+# These are cortex's contract, verbatim: CORTEX_PG_URL / CORTEX_QDRANT_URL /
+# CORTEX_S3_ENDPOINT. Nothing takes them yet. modules/demo gets the ones lens
+# needs when a service reads them (argus-lens#45), so the demo host holds no
+# store credential until then.
 
 output "cortex_pg_url" {
   description = "Lineage store DSN on the private network."

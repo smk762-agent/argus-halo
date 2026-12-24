@@ -57,12 +57,6 @@ cat > "$work/render.tf" <<EOF
 output "demo" {
   value = templatefile("$repo/modules/demo/cloud-init.yaml.tftpl", {
     domain                = "argus.example.test"
-    cortex_pg_url         = "postgresql://argus:pw@10.0.1.10:5432/argus"
-    cortex_qdrant_url     = "http://10.0.1.10:6333"
-    cortex_s3_endpoint    = "http://10.0.1.10:9000"
-    cortex_s3_bucket      = "argus-tape"
-    minio_access_key      = "argus"
-    minio_secret_key      = "placeholder"
     curator_scan_root     = "/srv/argus/samples"
     curator_export_root   = ""
     tape_dump_url         = "https://example.test/tape.tar.zst"

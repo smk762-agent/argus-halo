@@ -5,6 +5,13 @@ bump may break things.
 
 ## [Unreleased]
 
+### Changed
+
+- The demo host's `.env` no longer carries the reserved `CORTEX_*` keys, two of them store credentials nothing there
+  reads. Rotating the Postgres or MinIO password now rebuilds core alone, unless the same apply picks up a new
+  `tape_dump_url`, which both hosts carry. The key set is part of `user_data`, so the next apply **replaces the demo
+  host**.
+
 ### Fixed
 
 - The demo forge lists `$DOMAIN` in `ARGUS_FORGE_TRUSTED_HOSTS`, so a same-origin
