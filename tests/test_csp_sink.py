@@ -70,6 +70,18 @@ def test_urls_keep_origin_and_path_only():
     assert sink.strip_url("example.com:443") == "example.com:443"
 
 
+def test_an_unparsable_url_keeps_no_userinfo():
+    for value in ("user:secret@", ":secret@/path", "user:secret@host.test:port/a", "user:se?cret@host.test"):
+        assert sink.strip_url(value) == "(unparsable)", value
+    assert sink.strip_url("/_next/a.js?v=1") == "/_next/a.js"  # no host, and nothing to hide
+
+
+def test_an_ipv6_host_keeps_its_brackets():
+    assert sink.strip_url("https://[2001:db8::1]:8443/x?q") == "https://[2001:db8::1]:8443/x"
+    assert sink.strip_url("https://u:p@[2001:db8::1]/x") == "https://[2001:db8::1]/x"
+    assert sink.strip_url("//[2001:db8::1]:8443/x") == "[2001:db8::1]:8443/x"
+
+
 def test_browser_is_family_and_major_only():
     assert sink.browser(CHROME) == "Chrome 131"
     assert sink.browser(CHROME + " Edg/131.0.2903.51") == "Edge 131"
@@ -170,6 +182,28 @@ def test_samples_follow_the_same_filters_as_the_counts(server):
     assert kept == ["Element innerHTML|kept"]
     assert [s["sample"] for s in groups[("report", "trusted-types-sink")]["samples"]] == [
         "Element innerHTML|report-only"]
+
+
+@pytest.mark.parametrize("noisy", [
+    {"documentURL": "https://elsewhere.test/x"},
+    {"sourceFile": "chrome-extension://abc/x.js"},
+])
+def test_filtered_reports_do_not_use_up_the_sample_slots(server, noisy):
+    # Way in: a POST whose first SAMPLES_PER_KEY reports are ones summary() drops.
+    srv, db = server
+    noise = [tt_report(sample=f"Element innerHTML|noise {i}", **noisy) for i in range(sink.SAMPLES_PER_KEY)]
+    assert post(srv, json.dumps([*noise, tt_report(sample="Element innerHTML|real")]))[0] == 204
+    (group,) = summarise(db, 'origin="https://demo.test"')["violations"]
+    assert [s["sample"] for s in group["samples"]] == ["Element innerHTML|real"]
+
+
+@pytest.mark.parametrize("line", ["Infinity", "-Infinity", "NaN", "1e999"])
+def test_a_non_finite_line_number_does_not_drop_the_batch(server, line):
+    # json.loads reads these as floats that int() refuses.
+    srv, db = server
+    body = json.dumps([tt_report(lineNumber="LINE"), tt_report()]).replace('"LINE"', line)
+    assert post(srv, body)[0] == 204
+    assert summarise(db)["total"] == 2
 
 
 def test_a_stalled_post_body_does_not_pin_the_handler(server):

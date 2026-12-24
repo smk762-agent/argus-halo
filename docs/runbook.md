@@ -150,18 +150,21 @@ terraform plan          # review: runs remotely in HCP
 terraform apply         # type 'yes' at the prompt
 ```
 
-Expected resource graph on a clean apply (14 resources):
-
-The demo host runs 10 containers: `caddy`, `frontend`, `lens`, `curator`,
-`quarry`, `forge`, `proof`, `atlas`, `csp-reports`, `node-exporter`. Core is unchanged.
+Expected resource graph on a clean apply (17 resources):
 
 - `hcloud_ssh_key.admin`
 - `hcloud_network.argus` + `hcloud_network_subnet.argus`
-- `random_password.postgres`, `random_password.minio`, `random_password.grafana`
+- `random_password.postgres`, `random_password.minio`, `random_password.grafana`,
+  and `random_password.service_token` for `lens`, `curator` and `forge` (three)
 - `module.core`: `hcloud_server.core` + `hcloud_firewall.core`
 - `module.demo`: `hcloud_server.demo` + `hcloud_firewall.demo`
 - `cloudflare_dns_record.demo`, `cloudflare_zone_setting.ssl`,
   `cloudflare_r2_bucket.tape`, `cloudflare_ruleset.demo_ratelimit`
+
+The demo host runs 10 containers: `caddy`, `frontend`, `lens`, `curator`,
+`quarry`, `forge`, `proof`, `atlas`, `csp-reports`, `node-exporter`. Core runs
+7: `postgres`, `qdrant`, `minio`, `node-exporter`, `postgres-exporter`,
+`prometheus`, `grafana`.
 
 Grab the outputs:
 
@@ -405,7 +408,7 @@ disposable VMs. Two options:
 ```bash
 # Keep the tape (usual case) -- destroy everything else.
 # -exclude is the inverse of -target, so this needs no list to keep in step with
-# the resource graph; it destroys all 13 other resources.
+# the resource graph; it destroys all 16 other resources.
 terraform destroy -exclude=cloudflare_r2_bucket.tape
 
 # Really delete the bucket -- empty it first (R2, like S3, refuses to delete a
