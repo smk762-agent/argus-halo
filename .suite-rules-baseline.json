@@ -1,0 +1,202 @@
+{
+ "version": 1,
+ "tools": {
+  "ruff": "0.15.16",
+  "semgrep": "1.188.0",
+  "pyyaml": "6.0.4"
+ },
+ "rules": [
+  "admin-fail-open",
+  "agent-instruction-owners",
+  "agpl-import",
+  "blocking-in-async",
+  "compose-loopback",
+  "cortex-copy",
+  "cortex-fs-copy",
+  "cortex-private-import",
+  "cortex-util-copy",
+  "data-path-join",
+  "dockerfile-user-copy",
+  "entrypoints-on-top",
+  "handler-scans-all",
+  "handrolled-health",
+  "inter-path-join",
+  "missing-timeout",
+  "model-call-bypass",
+  "peer-url-fallback",
+  "predictable-tmp",
+  "request-path-to-fs",
+  "request-url-outbound",
+  "service-peer-label",
+  "sibling-checkout-read",
+  "silent-except",
+  "subprocess-timeout",
+  "token-compare",
+  "unbounded-read",
+  "urllib-scheme-allowlist"
+ ],
+ "entries": [
+  {
+   "rule": "agent-instruction-owners",
+   "path": ".cursor/rules/agent-coding-packs.mdc",
+   "text": "---",
+   "count": 1
+  },
+  {
+   "rule": "agent-instruction-owners",
+   "path": "AGENTS.md",
+   "text": "<!-- ai-audit:agent-packs:start -->",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/core/compose.yaml",
+   "text": "network_mode: host",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/core/compose.yaml",
+   "text": "ports: [\"${GRAFANA_PORT}:${GF_SERVER_HTTP_PORT}\"]",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/core/compose.yaml",
+   "text": "ports: [\"${PRIVATE_IP:?PRIVATE_IP must be set}:5432:5432\"]",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/core/compose.yaml",
+   "text": "ports: [\"${PRIVATE_IP:?PRIVATE_IP must be set}:6333:6333\"]",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/core/compose.yaml",
+   "text": "ports: [\"${PRIVATE_IP:?PRIVATE_IP must be set}:9000:9000\"]",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/core/compose.yaml",
+   "text": "ports: [\"${PRIVATE_IP:?PRIVATE_IP must be set}:9090:9090\"]",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/demo/compose.yaml",
+   "text": "network_mode: host",
+   "count": 1
+  },
+  {
+   "rule": "compose-loopback",
+   "path": "stack/demo/compose.yaml",
+   "text": "ports: [\"80:80\", \"443:443\"]",
+   "count": 2
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/core/compose.yaml",
+   "text": "grafana:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/core/compose.yaml",
+   "text": "minio:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/core/compose.yaml",
+   "text": "node-exporter:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/core/compose.yaml",
+   "text": "postgres-exporter:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/core/compose.yaml",
+   "text": "postgres:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/core/compose.yaml",
+   "text": "prometheus:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/core/compose.yaml",
+   "text": "qdrant:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "atlas:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "caddy:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "csp-reports:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "curator:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "forge:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "frontend:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "lens:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "node-exporter:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "proof:",
+   "count": 1
+  },
+  {
+   "rule": "service-peer-label",
+   "path": "stack/demo/compose.yaml",
+   "text": "quarry:",
+   "count": 1
+  }
+ ]
+}
